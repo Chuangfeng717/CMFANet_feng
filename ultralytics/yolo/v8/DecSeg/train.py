@@ -316,7 +316,11 @@ class SegLoss(Loss):
         gt_masks = masks.unsqueeze(1).clamp_(max=1)
         neg_mask = 1 - gt_masks
         binary_mask = torch.cat((neg_mask, gt_masks), dim=1)
-        loss[0] = self.TL(preds, binary_mask, 0.7)
+        # [exp/loss] Tversky 只算前景通道：原版把 (背景, 前景) 两通道拼一起求和，
+        # 背景像素占绝大多数且极易学对，会稀释前景的 TP 并使梯度被背景主导。
+        # 这里取 preds 的前景 logit（通道 1，通道 0 是背景）与 gt_masks 计算；
+        # Focal loss 仍保持原来的双通道写法不变，保证只改这一个变量。
+        loss[0] = self.TL(preds[:, 1:2], gt_masks, 0.7)
         loss[1] = self.focal_loss(preds, binary_mask)
         loss[0] *= self.hyp.TL    # TL gain
         loss[1] *= self.hyp.FL  # FL gain
