@@ -1,0 +1,28 @@
+# ===== 数据集（体积大、可重新生成，不进 git）=====
+data_bdd/
+data_root/
+test_newmodule/data_testnew/
+
+# ===== 训练产物 =====
+runs/
+test_newmodule/runs/
+weights/
+*.pt
+*.pth
+*.onnx
+*.engine
+*.ckpt
+
+# ===== 缓存 / 临时文件 =====
+__pycache__/
+*.py[cod]
+*.cache
+.pytest_cache/
+.ipynb_checkpoints/
+*.log
+*.tmp
+
+# ===== 编辑器 / 系统 =====
+.idea/
+Thumbs.db
+.DS_Store

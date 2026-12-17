@@ -1,0 +1,787 @@
+
+===== PAGE 1 =====
+SCAM-P: Spatial Channel Attention Module for Panoptic Driving
+Perception
+Gopi Krishna Erabati and Helder Araujo
+Abstract-- A high-precision, high-efficiency, and lightweight
+panoptic driving perception system is an essential part of
+autonomous driving for optimal maneuver planning of the
+autonomous vehicle. We propose a simple, lightweight, and ef-
+ficient SCAM-P multi-task learning network that accomplishes
+three crucial tasks simultaneously for panoptic driving: vehicle
+detection, drivable area segmentation, and lane segmentation.
+To increase the representation power of the shared backbone
+of our multi-task network, we designed a novel SCAM module
+with spatially localized channel attention and channel localized
+spatial attention blocks. SCAM is a lightweight module that
+can be plugged into any CNN architecture to enhance the
+semantic features with negligible computational overhead. We
+integrate our SCAM module and design the SCAM-P network,
+which has a shared backbone for feature extraction and three
+independent heads to handle three tasks at the same time. We
+also designed a nano variant of our SCAM-P network to make
+it deployment-friendly on edge devices. Our SCAM-P network
+obtains competitive results on the BDD100K dataset with 81.1
+% mAP50 for object detection, 91.6 % mIoU for drivable area
+segmentation, and 28.8 % IoU for lane segmentation. Our model
+is robust in various adverse weather conditions, such as rainy,
+snowy, and at night. Our SCAM-P network not only achieves
+improved performance but also runs efficiently in real-time at
+230.5 FPS on the RTX 4090 GPU and 112.1 FPS on the Jetson
+Orin edge device.
+I. INTRODUCTION
+The visual perception domain in the field of computer
+vision, specifically in autonomous driving applications, has
+profoundly advanced in recent years, leveraging the rapid
+developments in the field of deep learning. The panoptic
+driving perception system plays a crucial role in autonomous
+driving. We design a panoptic driving perception system as
+a multi-task learning unified model to perform three tasks
+of vehicle detection, drivable area segmentation, and lane
+segmentation all at once. The advanced driver assistance
+system (ADAS) on an autonomous vehicle has limited
+computational resources; therefore, it poses a challenge to
+design a resource-efficient, lightweight multi-task network
+that should deliver not only high precision but also work in
+real-time. There are many existing models that have achieved
+outstanding results in all three tasks of object detection [16],
+[15], [6], [7], [24], drivable area segmentation [13], [29],
+and lane segmentation [4], [12], individually. Performing
+each individual task sequentially, one after the other, takes
+This research has been supported by EU H2020 MSCA-ITN-ACHIEVE
+with grant agreement No. 765866, Fundação para a Ciência e a Tecnologia
+(FCT) under the project UIDB/00048/2020 (https://doi.org/10.
+54499/UIDB/00048/2020) and FCT Portugal PhD research grant with
+reference 2021.06219.BD. The authors are with Dept. of Electrical and
+Comp. Eng., Inst. of Systems and Robotics, University of Coimbra, 3030-
+390 Coimbra, Portugal; gopi.erabati@isr.uc.pt
+time in an autonomous driving application. Moreover, all
+three tasks have related information; the lanes are generally
+the boundary of drivable area segments, and drivable area
+segments surround the detected vehicles. Recently, several
+methods have been proposed for panoptic driving, such as
+YOLOP [26], DLTNet [14], and HybridNets [21]. The major
+drawback of these methods is that they employ complex
+neck or head designs, which increase the inference time of
+the models. Therefore, it is very crucial to develop a more
+unified, general, robust, and lightweight model for panoptic
+driving perception. In our unified panoptic driving perception
+model, all three tasks share a common backbone network.
+Therefore, a powerful and lightweight feature extraction net-
+work is crucial for the model to deliver high performance at
+high inference speeds. We propose a spatial channel attention
+module (SCAM) to attentively and adaptively refine and
+enhance the intermediate semantic features. SCAM (Sec. III-
+A) is a combination of spatially localized channel attention,
+which focuses on what is locally (spatially-local) meaningful,
+and channel localized spatial attention, which focuses on
+where the locally (channel-wise local) informative part is
+in an intermediate feature map. Moreover, we formulate our
+SCAM module with only pooling and a few convolutions,
+making it a lightweight module. SCAM module can be
+plugged into any convolutional neural network (CNN) ar-
+chitecture to boost the representation power of feature maps.
+Our proposed SCAM-P (Sec. III-B) is a simple, efficient,
+single-stage and end-to-end multi-task network for panoptic
+driving. It accomplishes three significant tasks for panoptic
+driving, such as vehicle detection, drivable area segmenta-
+tion, and lane segmentation, all at once. Our model is effi-
+cient as we employ an anchor-free head for vehicle detection
+and a lightweight head with a series of convolutional layers
+for segmentation tasks. In addition to our SCAM module, we
+employ cross-stage partial with 2 convolutions (C2f) [7] and
+generalized efficient layer aggregation network (GELAN)
+[24] modules as building blocks of our model and design two
+variants of our model, SCAM-P-C2f and SCAM-P-GELAN.
+We evaluate our SCAM-P multi-task model for panoptic driv-
+ing on the publicly available large-scale BDD100K dataset
+[27]. Our SCAM-P model obtains 81.1 % mAP50, 91.6 %
+mIoU, and 28.8 % IoU on the three tasks and runs in real-
+time at 230.5 FPS on the RTX 4090 GPU and at 112.1 FPS
+on the Jetson Orin edge device.
+We summarize our main contributions as follows:
+• We design a novel spatial channel attention module
+(SCAM) with spatially localized channel attention and
+channel localized spatial attention blocks that lever-
+2025 IEEE International Conference on Robotics and Automation (ICRA)
+May 19-23, 2025. Atlanta, USA
+979-8-3315-4139-2/25/$31.00 ©2025 IEEE 10043
+2025 IEEE International Conference on Robotics and Automation (ICRA) | 979-8-3315-4139-2/25/$31.00 ©2025 IEEE | DOI: 10.1109/ICRA55743.2025.11128461
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:11:16 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 2 =====
+age complementary information, focusing on what and
+where the locally informative part is to increase the
+representation power of feature maps.
+• Powered by our SCAM module, we propose the SCAM-
+P network for panoptic driving perception. SCAM-
+P is a simple, efficient, and lightweight network that
+accomplishes three crucial tasks for panoptic driving all
+at once: vehicle detection, drivable area segmentation,
+and lane segmentation.
+• We evaluate our SCAM-P network on the BDD100K
+dataset for multi-task evaluation. Our model outper-
+forms the existing methods on all three tasks and runs
+in real-time at 230.5 FPS on the RTX 4090 GPU and
+112.1 FPS on the Jetson Orin edge device.
+II. RELATED WORK
+In this section, we review the existing works on attention
+mechanisms, each individual task (object detection, drivable
+area, and lane segmentation), and multi-task approaches.
+Attention mechanism. The squeeze-and-excitation (SE) net-
+work [5] formulates global channel attention; however, they
+do not use spatial attention, which plays the key role of
+where to focus in the intermediate feature map to improve
+the performance. CBAM [25] extends the work of the SE
+network by including both channel and spatial-wise attention.
+In our approach, instead of global attention, we formulate
+local attention to boost the representation power of interme-
+diate feature maps. We plug in the attention module at every
+convolutional block, and convolution being a local operator,
+we aggregate local features in our two attention blocks to
+effectively enhance and refine the feature maps to improve
+the performance. It is important to distinguish this attention
+from transformer-based attention [20]. As transformer-based
+attention has quadratic time complexity, we stick to the CNN-
+based network in this work.
+Object detection. The existing detection methods can be
+classified into two types: two-stage and one-stage methods.
+The two-stage methods formulate the object detection prob-
+lem initially by generating regions of interest (RoI) in the
+first stage and finally classifying and regressing the RoIs for
+accurate bounding box location and dimension in the second
+stage. RCNN [1], Fast-RCNN [2], and Faster-RCNN [16] are
+significant two-stage detection methods. On the other hand,
+one-stage methods classify and localize the objects in a single
+forward pass, making them ideal for real-time applications
+due to their increased inference speed. SSD [10] and YOLO
+series [15], [6], [7], [24] are important one-stage detectors.
+Inspired by YOLOv8, we also formulate our detection head
+to predict grid-based predictions without the use of any
+anchors, which is in line with the per-pixel prediction in
+our segmentation tasks.
+Drivable area and lane segmentation. FCN [11] proposes
+a first fully convolutional network and obtains better per-
+formance than traditional segmentation methods. In order to
+further increase performance, the classical encoder-decoder
+structure was proposed in UNet [17], and the pyramid pool-
+ing module was proposed in PSPNet [29] to obtain feature
+maps at different scales. To obtain real-time performance,
+ENet [13] reduces the size of the feature map but loses
+performance. In our approach, we connect the drivable area
+segmentation head to the top layer of the backbone and
+employ four upsampling blocks with our proposed SCAM
+module to improve the performance of the drivable area
+segmentation task. For the lane segmentation task, SCNN
+[12] formulates slice convolution to improve performance,
+but the slice convolution is computationally complex. ENet-
+SAD [4] enables low-level feature maps to learn from high-
+level feature maps by formulating a self-attention distillation
+approach. In our network, we connect lane segmentation task
+head after the neck to obtain deeper semantic features as
+lane lines are thin. We also employ convolution transpose
+to obtain higher-dimensional, semantically rich feature maps
+and improve the performance of our model.
+Multi-task methods. The main advantage of multi-task
+methods is that they can use a shared feature extraction
+network to leverage related information among the tasks and
+finally employ task-specific heads instead of sequentially
+performing each individual task. Inspired by the encoder-
+decoder architecture, MultiNet [19] formulates an encoder
+and three decoders for scene classification, object detection,
+and drivable area segmentation for autonomous driving.
+DLTNet [14] uses an encoder-decoder style architecture and
+employs context tensors between sub-tasks to share the
+information. YOLOP [26] is also built upon an encoder-
+decoder architecture, and it employs an encoder and three
+independent task-specific decoders. They use a separate loss
+function for each of the segmentation heads, which would
+lack the generalization of the network. HybridNets [21]
+adds BiFPN [18] to further improve the performance. In
+our SCAM-P multi-task approach, we employ our carefully
+designed SCAM module to enhance and refine the semantic
+features, an anchor-free detection head, and simple and effec-
+tive upsampling layers in the drivable area segmentation head
+to make our model lightweight for real-time applications.
+III. METHODOLOGY
+A. Spatial Channel Attention Module (SCAM)
+The spatial channel attention module (SCAM) is a com-
+bination of spatially localized channel attention and channel
+localized spatial attention blocks, as shown in Fig. 1. It can
+be plugged into any CNN to attentively and adaptively refine
+the intermediate feature maps. Given an input feature map
+F ∈ RC×H×W (H × W is height and width, and C is
+number of channels of feature map), SCAM formulates spa-
+tially localized channel attention AC ∈ RC× H kh × W kw , where
+(kh, kw) is the kernel size for spatial local average pooling
+and channel localized spatial attention AS ∈ RCg ×H×W ,
+where Cg = C Cl and Cl is local channel size used for channel local average pooling. The complete formulation is:
+F
+′
+= AC (F ) ⊗ F ; F
+′′
+= AS (F
+′
+) ⊗ F
+′
+(1)
+where ⊗ represents element-wise multiplication and the
+attention values are upsampled in channel attention and
+10044
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:11:16 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 3 =====
+repeated for corresponding channels in spatial attention to
+aid in element-wise multiplication.
+Spatially localized channel attention. As each channel
+of a feature map contains representative semantic features
+in a latent space, it is reasonable to leverage the inter-
+channel relationships of features to refine the feature maps.
+Our spatially localized channel attention focuses on what is
+locally (spatially-local) meaningful in an intermediate feature
+map. To compute the spatially localized channel attention,
+we locally squeeze the spatial dimension of the feature
+map. Specifically, we aggregate local spatial information
+of the feature map by spatial local average pooling, as
+shown in Fig. 1. (kh, kw) is the kernel size used for the
+spatial local average pooling. The locally spatial aggregated
+features are passed through a convolution block to obtain
+spatially localized channel attention AC ∈ RC× H kh × W kw . The
+convolution block consists of two sequential 1×1 convolu-
+tional layers and a sigmoid activation function. To reduce
+the number of parameters, we first reduce the channels of
+locally spatial aggregated features by r to obtain features
+(∈ R
+C
+r × H kh × W kw ) and then increase the channels back to C
+to obtain features (∈ RC× H kh × W kw ). Finally, the locally spatial
+aggregated features are passed through the sigmoid activation
+function to obtain spatially localized channel attention (AC ).
+Given an input feature map F , the spatially localized channel
+attention can be formulated as:
+AC (F ) = σ(Conv2(ReLU(Conv1(SpLocAvgP ool(F )))))
+= σ(K2(ReLU (K1(F C ))))
+(2)
+where SpLocAvgP ool is spatial local average pooling with
+local kernel size (kh, kw), Conv1 and Conv2 are 1×1 con-
+volutional layers, ReLU is rectified linear unit activation
+function, σ is sigmoid activation function, F C is locally
+spatial aggregated features, K1 ∈ R1×1×C× C r and K2 ∈
+R1×1× C r ×C are convolution kernel weights.
+Channel localized spatial attention. As each spatial lo-
+cation of the feature map contains different informative
+features of the input image in latent space, we leverage
+inter-spatial relationships of features to refine the feature
+maps. Complementary to what is locally (spatially-local)
+meaningful in our channel attention, our channel localized
+spatial attention focuses on where the locally (channel-
+wise local) informative part is in an intermediate feature
+map. To compute the channel-localized spatial attention, we
+locally squeeze the channel dimension of the feature map.
+Specifically, we aggregate local channel information from the
+feature map by channel local average pooling. Cl is the local
+channel size used for pooling. Our channel local average
+pooling results in Cg number of channels, where Cg = C Cl . The locally channel aggregated features are passed through
+sigmoid activation function to obtain channel localized spa-
+tial attention AS ∈ RCg ×H×W . The channel localized spatial
+attention encodes where to focus and suppress based on the
+local channel information. Given an input feature map F ,
+the channel-localized spatial attention can be formulated as
+follows:
+AS (F ) = σ(ChLocAvgP ool(F )) (3)
+where σ is sigmoid activation function and ChLocAvgP ool
+is channel local average pooling. Our two attention blocks
+focus on what is locally (spatially-local) meaningful and
+where the locally (channel-wise local) informative part is
+in an intermediate feature map to boost the representation
+power. Instead of global aggregation of features as in [25],
+the local aggregation of features in our both attention blocks
+better refines the intermediate feature maps when plugged
+into convolutional layers. The convolution is a local opera-
+tor; therefore, the local aggregation of features in our two
+attention blocks effectively refines the feature maps.
+B. SCAM-P: Spatial Channel Attention Module for Panoptic
+Driving
+SCAM-P is a single-stage, end-to-end, simple, lightweight,
+and efficient architecture that accomplishes multiple tasks all
+at once for panoptic driving: vehicle detection, drivable area
+segmentation, and lane segmentation. The architecture of the
+SCAM-P network consists of a shared backbone network,
+a neck, and three task heads (a vehicle detection head, a
+drivable area segmentation head, and a lane segmentation
+head), as shown in Fig. 2. There are no shared modules
+between different heads.
+Backbone. Our backbone network follows a similar pipeline
+of standard detection networks, such as YOLOv8 [7], with
+a series of convolutional blocks to obtain multi-level feature
+maps C1-C5, which are shared between three task heads. In
+addition to our novel SCAM module, we employ the C2f
+module proposed in YOLOv8 as a building block of our
+backbone network to formulate our SCAM-P-C2f model.
+The gradient-rich C2f module obtains high-level semantic
+features with contextual information. Additionally, instead of
+the C2f module, we also employ the GELAN [24] module as
+a building block of our backbone network to formulate our
+SCAM-P-GELAN model. The generalized efficient layer ag-
+gregation network (GELAN) module proposed in YOLOv9
+[24] is a combination of CSPNet [22] and ELAN [23]
+for efficient gradient path planning and low computational
+complexity. We plugin our SCAM module (Sec. III-A) after
+each convolution block in our backbone to enhance the multi-
+level semantic feature maps and formulate two variants of our
+model: SCAM-P-C2f and SCAM-P-GELAN.
+Neck. We employ the spatial pyramid pooling fusion (SPPF)
+[3] module not only to fuse the multi-scale features but
+also to increase the receptive field. The multi-level semantic
+features (C3-C5) obtained from the backbone network are
+fused by concatenation using an adapted feature pyramid
+network (FPN) [8]. The adapted FPN follows a top-down
+approach where the top-level semantic features are upsam-
+pled with the nearest interpolation and concatenated with
+bottom-level features. The concatenated semantic features
+are further enhanced with C2f/GELAN modules, and similar
+to the backbone network, we plugin our SCAM module at
+10045
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:11:16 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 4 =====
+Sigmoid
+Spatial Local
+Average Pooling Conv layers Spatially Localized Channel Attention (Ac)
+Channel Attention
+Sigmoid
+Channel Local
+Average Pooling
+Channel Localized
+Spatial Attention (As)
+Spatial Attention
+Spatial Channel Attention Module (SCAM)
+Input Feature Refined Feature
+Fig. 1: The architecture of spatial channel attention module (SCAM).The sequential combination of channel and spatial
+attention blocks adaptively and attentively refines and boosts the representation power of the given feature map.
+CBS
+C2f / GELAN
+CBS
+SCAM
+C1
+CBS
+C2f / GELAN
+SCAM
+CBS
+C2f / GELAN
+SCAM
+CBS
+C2f / GELAN
+SCAM
+C2
+C3
+C4
+C5
+Upsample
+C2f / GELAN
+SCAM
+Concat
+Upsample
+C2f / GELAN
+SCAM
+Concat
+SCAM
+Concat
+CBS
+C2f / GELAN
+SCAM
+Concat
+CBS
+C2f / GELAN
+P3
+P4
+P5 Detect
+SCAM
+C2f / GELAN
+Upsample
+SCAM
+C2f / GELAN
+Upsample
+SCAM
+C2f / GELAN
+Upsample
+SCAM
+C2f / GELAN
+Upsample
+SCAM
+C2f / GELAN
+ConvTransp
+SCAM
+C2f / GELAN
+ConvTransp
+Segment Segment
+CBS Split Conv Bottleneck Concat CBS
+x 2
+C2f
+CBS Split CSP Bottleneck Concat CBS
+x 2
+GELAN
+Backbone Neck Vehicle Detect Head
+Drivable Area Segment Head Lane Segment Head
+CBS - Conv + BN + SiLU
+SCAM - Spatial Channel Attention Module
+Fig. 2: An overview of SCAM-P network architecture. It is an efficient architecture for panoptic driving consisting of a shared
+backbone network, neck and three detection heads for multi-tasks, such as vehicle detection, drivable area segmentation and
+lane segmentation.
+the end of each upsampling block to further enhance the
+multi-level fused semantic features in the neck. The features
+obtained in the neck are shared between the detection and
+lane segmentation heads.
+Multi-task heads. We design three separate heads for the
+three tasks of panoptic driving: a vehicle detection head,
+a drivable area segmentation head, and a lane segmenta-
+tion head. Vehicle detection head: The multi-level semantic
+features obtained from the neck are fused by concatena-
+tion using an adapted path aggregation network (PAN) [9].
+The adapted PAN follows a bottom-up approach where
+the bottom-level semantic features are downstrided by the
+convolution module and concatenated with upper-level fea-
+tures. The concatenated semantic features are enhanced by
+C2f/GELAN and SCAM modules to obtain localized multi-
+level features (P3-P5). In autonomous driving, the vehicles
+can be of varying scales. The small-scale vehicles are de-
+tected by the lower-level feature maps, while the large-scale
+vehicles are detected by the high receptive field in the higher-
+level feature maps. Hence, the fusion of multi-level semantic
+feature maps by our adapted FPN and PAN modules helps
+in the detection of vehicles with varying scales. The multi-
+level semantically rich feature maps obtained from PAN
+(P3-P5) are used in the detection of vehicles similar to
+YOLOv8 [7] anchor-free head. Drivable area segmentation
+head: Instead of the features from the deeper layers of the
+neck, we use the top-level feature from the backbone network
+for the drivable area segmentation. The deeper layer features
+are not necessary to improve the performance of drivable
+area segmentation; instead, they increase the difficulty of
+model convergence. Firstly, we use four nearest interpolation
+upsampling layers with C2f/GELAN modules along with our
+SCAM module to obtain the contextual information, and
+lastly, a deconvolution layer is employed to get back the
+resolution of the original image size. We predict a pixel-
+level segmentation mask with binary labels (0 - background,
+1 - drivable area). Lane segmentation head: As the road
+lane lines are thin and hard to detect in the image, we use
+deeper layer semantic features for the lane segmentation task.
+Specifically, we connect the lane segmentation branch to the
+output of the neck (end of the FPN layer). Instead of the
+upsampling module, we employ the deconvolution module
+to further improve the performance of the lane segmentation
+head. Similar to other task heads, we use C2f/GELAN and
+our SCAM modules to further enhance the semantic features
+for the lane segmentation task.
+We formulate multi-task loss comprised of vehicle detec-
+tion loss (binary cross-entropy, focal, and IoU loss), drivable
+area segmentation loss, and lane line segmentation loss (focal
+and tversky loss).
+IV. EXPERIMENTS
+We evaluate our SCAM-P model on the BDD100K dataset
+[27], which has 70K samples for training, 10K samples for
+validation, and 20K samples for testing. Our models are
+trained with an SGD optimizer with a learning rate of 0.01
+10046
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:11:16 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 5 =====
+and batch size of 32 on two RTX 4090 GPUs for 300 epochs.
+In this section, we present the quantitative and qualitative
+results, along with the model deployment on the NVIDIA
+Jetson Orin edge device and ablation studies.
+A. Quantitative Results
+Vehicle detection. The vehicle detection results of our
+SCAM-P model compared to state-of-the-art networks are
+presented in Tab. Ia. Both the nano and small variants of
+our model significantly outperform all the existing models in
+terms of mAP50. Our multi-task SCAM-P network surpasses
+the models that are dedicated to detection-only tasks, such
+as YOLOv5s [6] and YOLOv8n [7], not only in terms of
+mAP50 but also in recall. This demonstrates that the vehicle
+detection task in our SCAM-P multi-task learning benefits
+from the other tasks to improve the performance of individual
+tasks. The nano variants of our SCAM-P model (SCAM-P-
+GELAN-n and SCAM-P-C2f-n) significantly outperform the
+YOLOv8n model by 3.6 % recall and 3.0 % mAP50. The
+small variants of our SCAM-P network (SCAM-P-GELAN-s
+and SCAM-P-C2f-s) have a more complex backbone than the
+nano variants, which helps to improve the performance of our
+model and surpass the small variant of the YOLOv5 model.
+The small and nano variants of our models outperform
+the YOLOP [26] model in terms of mAP50. Our model
+focuses on achieving a higher mAP50 at the cost of recall
+performance.
+Drivable area segmentation. The drivable area segmenta-
+tion results of our SCAM-P model compared to the state-
+of-the-art networks are presented in Tab. Ib. Our approach
+obtains improved performance from existing approaches and
+achieves competitive performance with YOLOP in terms of
+drivable mIoU. Our SCAM-P-GELAN-s model surpasses the
+well-established networks such as MultiNet [19], DLTNet
+[14], and PSPNet [29] by 20.0 %, 19.5 %, and 2.0 % mIOU
+respectively. Our model provides competitive performance to
+the YOLOP [26] network.
+Lane segmentation. The lane segmentation results of our
+SCAM-P model compared to the state-of-the-art networks
+are presented in Tab. Ic. The lane lines in the BDD100K
+dataset are annotated with two lines, so we employ a prepro-
+cessing step. We draw the center line of the two annotated
+lines and draw a lane mask of 8 pixels wide for training
+while keeping a lane mask of 2 pixels wide for the test set,
+similar to other approaches. The nano and small variants of
+our model significantly outperform existing state-of-the-art
+methods in lane segmentation task. Specifically, our SCAM-
+P-GELAN-s model significantly outperforms YOLOP [26]
+in IoU by 2.6 % IoU.
+Deployment on NVIDIA Jetson Orin AGX. We deploy
+our models on an NVIDIA Jetson Orin AGX embedded
+AI computing device. It has a 12-core Arm Cortex-A78AE
+processor, 32GB of RAM, and a 2048-core NVIDIA Ampere
+architecture GPU with 64 tensor cores. We evaluate the
+inference speed (frames per second (FPS)) of our models
+on the Jetson Orin edge device in comparison with existing
+multi-task models, such as YOLOP [26] and HybridNets
+[21]. We run all the models for 1000 frames with 100
+warm-up runs and calculate the average speed. We design
+nano models by scaling down the depth and width of the
+small models to be lightweight and reduced complexity with
+fewer parameters, making them ideal for deployment on edge
+devices. We export all the models to the TensorRT framework
+and evaluate them with various precisions, including FP32
+(single precision), FP16 (half precision), and INT8. We
+calibrated our model for the INT8 quantization on the Jetson
+Orin device. All our models run in real-time in all the
+precision modes, as shown in Tab. II. The nano variant
+of our model runs at an inference speed >100 FPS in
+FP16 and INT8 precision modes. Our nano variant model
+outperforms YOLOP [26] and HybridNets [21] not only in
+terms of performance but also in terms of inference speed.
+The INT8 calibration on TensorRT slightly improves the
+inference speed as compared to the FP16 precision mode.
+B. Qualitative Results
+We illustrate the results of our models qualitatively in
+comparison with YOLOP [26] in very adverse conditions,
+such as sunny, night, rainy, and snowy, in Fig. 3. On a sunny
+day, due to the very bright light of the sun, YOLOP struggles
+with drivable area segmentation and lane segmentation tasks.
+On the other hand, all our models predict accurate lane
+segments and smoother drivable area segments. At night, the
+limited lighting poses a challenge to driving perception. In
+this adverse low lighting condition, our models consistently
+predict accurate drivable area and lane segments. On the
+other hand, YOLOP predicts false positive drivable area
+segments in the opposite lane, as seen in the Fig. 3. Such
+false positives are very unsafe for autonomous driving. Our
+models deliver improved performance than YOLOP not only
+in drivable area and lane segmentation but also in vehicle de-
+tection tasks at night by detecting vehicles faraway from the
+ego vehicle and also on the other side of the road. On a rainy
+day, the water on the road and windshield pose challenges
+for driving perception. However, our models could accurately
+segment the drivable areas and lane markings as compared
+to YOLOP. YOLOP predicts the opposite lane as a drivable
+area, which is very risky for autonomous vehicles. On the
+other hand, our models accurately segment the drivable area
+and lane markings in a rainy scenario, which shows that
+our models are robust in very adverse conditions. On a
+snowy day, the snow on the road can hide the road and lane
+markings, which pose an additional challenge to autonomous
+driving perception. YOLOP struggles to accurately segment
+drivable areas. However, our models not only accurately
+segment the drivable areas but also detect the vehicles even in
+snowy conditions without many false positives. In addition to
+the qualitative results presented, we also demonstrate multi-
+task predictions of our model in adverse weather conditions
+in a short video at https://youtu.be/HzkgECbW0o8.
+C. Ablation Studies
+We conducted various ablation studies to design our
+SCAM-P model, as shown in Tab. III. We can observe from
+10047
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:11:16 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 6 =====
+TABLE I: Multi-task results of our SCAM-P model on BDD100K dataset
+(a) Vehicle detection results
+Model Recall mAP50
+MultiNet [19] 81.3 60.2
+DLTNet [14] 89.4 68.4
+YOLOv8n [7] 82.2 75.1
+YOLOP [26] 89.2 76.5
+YOLOv5s [6] 86.8 77.2
+SCAM-P-GELAN-n 85.8 78.1
+SCAM-P-C2f-n 85.4 78.0
+SCAM-P-GELAN-s 86.8 81.0
+SCAM-P-C2f-s 87.1 81.1
+(b) Drivable area seg. results
+Model Drivable mIoU
+MultiNet [19] 71.6
+DLTNet [14] 72.1
+YOLOv8n(seg) [7] 78.1
+PSPNet [29] 89.6
+YOLOP [26] 91.5
+SCAM-P-C2f-n 90.4
+SCAM-P-GELAN-n 91.0
+SCAM-P-C2f-s 91.0
+SCAM-P-GELAN-s 91.6
+(c) Lane segmentation results
+Model Accuracy IoU
+ENet [13] - 14.6
+SCNN [12] - 15.8
+ENet-SAD [4] - 16.0
+YOLOv8n(seg) [7] 80.5 22.9
+YOLOP [26] 84.8 26.2
+SCAM-P-C2f-n 81.2 26.5
+SCAM-P-GELAN-n 82.2 27.3
+SCAM-P-C2f-s 84.2 27.8
+SCAM-P-GELAN-s 84.6 28.8
+Sunny Night Rainy Snowy
+YOLOP
+Ours-C2f-s
+Ours-GELAN-s
+Fig. 3: Qualitative comparison of multi-task results for different weather scenarios. The detected vehicles, drivable areas and
+lane markings are represented with blue color bounding boxes, green color segments and red color lines, respectively. Best
+viewed in color and zoom-in.
+TABLE II: Comparison of inference speed (FPS) on Jetson
+Orin edge device
+Model Parameters Inference Speed (FPS) FP32 FP16 INT8
+YOLOP [26] 7.9M 57.1 75.1 78.9
+HybridNets [21] 12.8M 51.7 67.7 71.7
+SCAM-P-GELAN-n 3.4M 35.2 56.4 59.2
+SCAM-P-C2f-s 12.0M 36.1 77.8 81.9
+SCAM-P-C2f-n 3.2M 59.5 107.1 112.1
+experiments I and II that formulating a path aggregation
+network (PAN) in the vehicle detection head fuses the multi-
+level features in a bottom-up approach to enhance the multi-
+level semantic features and improve the accuracy of our
+model. We train the individual tasks of vehicle detection,
+drivable area segmentation, and lane segmentation in ex-
+periments II to IV, and then train all the tasks at once
+in experiment V. We can observe from Tab. III that our
+multi-task learning approach in experiment V improves the
+performance of all the tasks compared to tasks that are
+individually trained. The performance of all three tasks is
+significantly improved (+2.9 mAP50, +2.1 mIoU, and +2.2
+IoU) by our SCAM module. Finally, we apply augmentations
+TABLE III: Ablation studies of SCAM-P model. Veh. det.
+is vehicle detection task, driv. seg. is drivable area segmen-
+tation task, lane seg. is lane segmentation task and aug. is
+augmentations (Mosaic and Mixup)
+Exp. Veh. det. Driv. seg. lane seg. PAN SCAM Aug. mAP50 mIoU IoU
+I ✓ 76.9 - -
+II ✓ ✓ 77.2 - -
+III ✓ - 88.7 -
+IV ✓ ✓ - - 25.8
+V ✓ ✓ ✓ ✓ 78.0 89.4 26.5
+VI ✓ ✓ ✓ ✓ ✓ 80.9 91.5 28.7
+VII ✓ ✓ ✓ ✓ ✓ ✓ 81.1 91.6 28.8
+such as Mosaic and Mixup [28] for our multi-tasks in
+experiment VII, which further improves the performance of
+our SCAM-P network.
+V. CONCLUSION
+In this work, we proposed a simple, efficient, and
+lightweight SCAM-P multi-task model that accomplishes
+multiple tasks, such as vehicle detection, drivable area seg-
+mentation, and lane segmentation, simultaneously for panop-
+tic driving. Our SCAM-P network outperformed several
+existing methods on the BDD100K dataset and runs in real-
+time at 230.5 FPS on an RTX 4090 GPU and at 112.1 FPS
+on a Jetson Orin edge device.
+10048
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:11:16 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 7 =====
+REFERENCES
+[1] R. Girshick, J. Donahue, T. Darrell, and J. Malik, "Rich feature
+hierarchies for accurate object detection and semantic segmentation,"
+in 2014 IEEE Conference on Computer Vision and Pattern Recognition
+(CVPR), 2014, pp. 580-587. 2
+[2] R. Girshick, "Fast r-cnn," in 2015 IEEE International Conference on
+Computer Vision (ICCV), 2015, pp. 1440-1448. 2
+[3] K. He, X. Zhang, S. Ren, and J. Sun, "Spatial pyramid pooling in deep
+convolutional networks for visual recognition," IEEE Transactions on
+Pattern Analysis and Machine Intelligence, vol. 37, no. 9, pp. 1904-
+1916, 2015. 3
+[4] Y. Hou, Z. Ma, C. Liu, and C. Loy, "Learning lightweight lane
+detection cnns by self attention distillation," in 2019 IEEE/CVF
+International Conference on Computer Vision (ICCV), 2019, pp. 1013-
+1021. 1, 2, 6
+[5] J. Hu, L. Shen, and G. Sun, "Squeeze-and-excitation networks," in
+Proceedings of the IEEE Conference on Computer Vision and Pattern
+Recognition, 2018, pp. 7132-7141. 2
+[6] G. Jocher, "Ultralytics yolov5," 2020. [Online]. Available: https:
+//github.com/ultralytics/yolov5 1, 2, 5, 6
+[7] G. Jocher, A. Chaurasia, and J. Qiu, "Ultralytics yolov8," 2023.
+[Online]. Available: https://github.com/ultralytics/ultralytics 1, 2, 3,
+4, 5, 6
+[8] T.-Y. Lin, P. Dollár, R. Girshick, K. He, B. Hariharan, and S. Belongie,
+"Feature pyramid networks for object detection," in Proceedings of the
+IEEE conference on computer vision and pattern recognition, 2017,
+pp. 2117-2125. 3
+[9] S. Liu, L. Qi, H. Qin, J. Shi, and J. Jia, "Path aggregation network
+for instance segmentation," in Proceedings of the IEEE conference on
+computer vision and pattern recognition, 2018, pp. 8759-8768. 4
+[10] W. Liu, D. Anguelov, D. Erhan, C. Szegedy, S. Reed, C.-Y. Fu, and
+A. C. Berg, "Ssd: Single shot multibox detector," in Computer Vision
+- ECCV 2016, 2016, pp. 21-37. 2
+[11] J. Long, E. Shelhamer, and T. Darrell, "Fully convolutional networks
+for semantic segmentation," in 2015 IEEE Conference on Computer
+Vision and Pattern Recognition (CVPR), 2015, pp. 3431-3440. 2
+[12] X. Pan, J. Shi, P. Luo, X. Wang, and X. Tang, "Spatial as deep: spatial
+cnn for traffic scene understanding," in Proceedings of the Thirty-
+Second AAAI Conference on Artificial Intelligence and Thirtieth In-
+novative Applications of Artificial Intelligence Conference and Eighth
+AAAI Symposium on Educational Advances in Artificial Intelligence,
+ser. AAAI'18/IAAI'18/EAAI'18, 2018. 1, 2, 6
+[13] A. Paszke, A. Chaurasia, S. Kim, and E. Culurciello, "Enet: A
+deep neural network architecture for real-time semantic segmentation,"
+2016. 1, 2, 6
+[14] Y. Qian, J. M. Dolan, and M. Yang, "Dlt-net: Joint detection of drivable
+areas, lane lines, and traffic objects," IEEE Transactions on Intelligent
+Transportation Systems, vol. 21, no. 11, pp. 4670-4679, 2019. 1, 2,
+5, 6
+[15] J. Redmon and A. Farhadi, "Yolov3: An incremental improvement,"
+2018. 1, 2
+[16] S. Ren, K. He, R. Girshick, and J. Sun, "Faster r-cnn: Towards real-
+time object detection with region proposal networks," Advances in
+neural information processing systems, vol. 28, 2015. 1, 2
+[17] O. Ronneberger, P. Fischer, and T. Brox, "U-net: Convolutional
+networks for biomedical image segmentation," in Medical Image Com-
+puting and Computer-Assisted Intervention - MICCAI 2015, 2015, pp.
+234-241. 2
+[18] M. Tan, R. Pang, and Q. V. Le, "Efficientdet: Scalable and efficient
+object detection," in 2020 IEEE/CVF Conference on Computer Vision
+and Pattern Recognition (CVPR), 2020, pp. 10 778-10 787. 2
+[19] M. Teichmann, M. Weber, M. Zoellner, R. Cipolla, and R. Urtasun,
+"Multinet: Real-time joint semantic reasoning for autonomous driv-
+ing," in 2018 IEEE intelligent vehicles symposium (IV). IEEE, 2018,
+pp. 1013-1020. 2, 5, 6
+[20] A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit, L. Jones, A. N.
+Gomez, Ł. Kaiser, and I. Polosukhin, "Attention is all you need,"
+Advances in neural information processing systems, vol. 30, 2017.
+2
+[21] D. Vu, B. Ngo, and H. Phan, "Hybridnets: End-to-end perception
+network," arXiv preprint arXiv:2203.09035, 2022. 1, 2, 5, 6
+[22] C.-Y. Wang, H.-Y. M. Liao, Y.-H. Wu, P.-Y. Chen, J.-W. Hsieh, and I.-
+H. Yeh, "Cspnet: A new backbone that can enhance learning capability
+of cnn," in Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition Workshops, 2020, pp. 390-391. 3
+[23] C. Wang, H. M. Liao, and I. Yeh, "Designing network design strategies
+through gradient path analysis," J. Inf. Sci. Eng., vol. 39, no. 3, pp.
+975-995, 2023. 3
+[24] C.-Y. Wang, I.-H. Yeh, and H.-Y. M. Liao, "Yolov9: Learning what
+you want to learn using programmable gradient information," 2024.
+1, 2, 3
+[25] S. Woo, J. Park, J.-Y. Lee, and I. S. Kweon, "Cbam: Convolutional
+block attention module," in Proceedings of the European Conference
+on Computer Vision, September 2018. 2, 3
+[26] D. Wu, M.-W. Liao, W.-T. Zhang, X.-G. Wang, X. Bai, W.-Q. Cheng,
+and W.-Y. Liu, "Yolop: You only look once for panoptic driving
+perception," Machine Intelligence Research, vol. 19, no. 6, pp. 550-
+562, 2022. 1, 2, 5, 6
+[27] F. Yu, H. Chen, X. Wang, W. Xian, Y. Chen, F. Liu, V. Madhavan,
+and T. Darrell, "Bdd100k: A diverse driving dataset for heterogeneous
+multitask learning," in Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, 2020, pp. 2636-2645. 1, 4
+[28] H. Zhang, M. Cisse, Y. N. Dauphin, and D. Lopez-Paz, "mixup:
+Beyond empirical risk minimization," 2018. 6
+[29] H. Zhao, J. Shi, X. Qi, X. Wang, and J. Jia, "Pyramid scene parsing
+network," in 2017 IEEE Conference on Computer Vision and Pattern
+Recognition (CVPR), 2017, pp. 6230-6239. 1, 2, 5, 6
+10049
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:11:16 UTC from IEEE Xplore.  Restrictions apply. 

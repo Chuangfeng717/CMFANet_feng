@@ -1,0 +1,1327 @@
+
+===== PAGE 1 =====
+IEEE TRANSACTIONS ON MOBILE COMPUTING, VOL. 25, NO. 12, DECEMBER 2026 23253
+RMT-PPAD: Real-Time Multi-Task Learning for
+Panoptic Perception in Autonomous Driving
+Jiayuan Wang , Graduate Student Member, IEEE,Q.M.JonathanWu , Senior Member, IEEE,
+Ning Zhang , Senior Member, IEEE, and Katsuya Suto , Senior Member, IEEE
+Abstract--Autonomous driving systems rely on panoptic driving
+perception that requires both precision and real-time performance.
+In this work, we propose RMT-PPAD, a real-time Transformer-
+based multi-task model that jointly performs object detection,
+drivable area segmentation, and lane line segmentation. Specif-
+ically, we introduce a lightweight gate control with an adapter
+module, which extracts branch-specific features for the detection
+and segmentation branches, while the gate adaptively fuses them
+with shared features to alleviate negative transfer. Additionally, we
+design a unified adaptive segmentation decoder to automatically
+learn task-specific weights for multi-scale features during training,
+which avoids the manual design of task-specific segmentation struc-
+tures for different segmentation tasks. Furthermore, we identify the
+mismatch between the lane line label widths used for training and
+testing and address it by introducing dilated labels for fair evalua-
+tion. Experiments on the BDD100 K dataset show that RMT-PPAD
+achieves leading performance among the compared open-source
+MTL baselines, with mAP50 of 84.9% and Recall of 95.4% for
+object detection, mIoU of 92.6% for drivable area segmentation,
+and IoU of 56.8%, F1 score of 66.5%, BFScore of 81.4%, and
+ACC of 84.7% for lane line segmentation under dilated labels.
+The inference speed reaches 32.6 FPS. Moreover, we introduce
+real-world scenarios to evaluate RMT-PPAD, where qualitative
+results show consistent perception outputs across diverse driving
+conditions.
+Index Terms--Multi-task learning, transformer, panoptic
+driving perception, object detection, drivable area segmentation,
+lane line segmentation.
+I. INTRODUCTION
+T
+HE panoptic driving perception in autonomous driving
+systems (ADS) requires a complete understanding of the
+environment in real-time [1], [2]. The fundamental tasks in
+panoptic driving perception are object detection, drivable area
+segmentation, and lane line segmentation [3], [4], [5],asshown
+Received 23 July 2025; revised 1 July 2026; accepted 16 August 2026. Date
+of publication 18 August 2026; date of current version 5 November 2026. This
+work was supported in part by Canada Research Chairs Program, in part by
+NSERC's CREATE program on TrustCAV, and in part by JST ASPIRE under
+Grant JPMJAP2346. Recommended for acceptance by Z. Li. (Corresponding
+authors: Q. M. Jonathan Wu; Ning Zhang.)
+Jiayuan Wang, Q. M. Jonathan Wu, and Ning Zhang are with the Depart-
+ment of Electrical and Computer Engineering, University of Windsor, Wind-
+sor, ON N9B 3P4, Canada (e-mail: wang621@uwindsor.ca; jwu@uwindsor.ca;
+ning.zhang@uwindsor.ca).
+Katsuya Suto is with the Graduate School of Information Science
+and Technology, Hokkaido University, Sapporo 060-0808, Japan (e-mail:
+k.suto@ist.hokudai.ac.jp).
+The source code and pre-trained models are released at https://github.com/
+JiayuanWang-JW/RMT-PPAD.
+Digital Object Identifier 10.1109/TMC.2026.3725133
+Fig. 1. Fundamental tasks in panoptic driving perception: object detection,
+drivable area and lane line segmentation.
+in Fig. 1. Deploying separate task-specific models incurs sub-
+stantial computational overhead and may compromise real-time
+performance. Multi-task learning (MTL) is a potential solution
+to address this challenge by training a single model to handle all
+tasks jointly. It allows shared feature representations, improving
+computational efficiency. Additionally, the MTL model can use
+the relations between tasks to achieve a more coherent scene
+interpretation [5], [6], [7]. For example, road segmentation gives
+context for object detection. Lane line cues help understand
+the drivable area. Importantly, the MTL model must also meet
+real-time inference requirements. Given the limited computing
+resources available on vehicles and the high complexity of these
+perception tasks [8], [9], [10], achieving high accuracy across
+all three tasks while maintaining real-time inference remains
+challenging.
+Previous studies demonstrate the promise of MTL in panoptic
+driving perception, but still show three limitations. The first
+challenge is negative transfer between tasks, where interference
+in shared representations can cause one or more tasks to perform
+worse with MTL than with single-task learning. For example,
+early methods like YOLOP [5] demonstrate that combining
+detection and segmentation can lead to suboptimal results. The
+second challenge is that models often require manually designed
+task-specific segmentation structures based on prior knowledge
+to achieve good performance. For instance, YOLOPX [3] em-
+ploys different segmentation structures for two segmentation
+tasks, which increases design complexity and engineering cost.
+The third limitation is in the evaluation of lane line segmentation.
+We identify an inconsistency between training and testing labels
+1536-1233 © 2026 IEEE. All rights reserved, including rights for text and data mining, and training of artificial intelligence and similar technologies.
+Personal use is permitted, but republication/redistribution requires IEEE permission. See https://www.ieee.org/publications/rights/index.html for more information.
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 2 =====
+23254 IEEE TRANSACTIONS ON MOBILE COMPUTING, VOL. 25, NO. 12, DECEMBER 2026
+in prior work, which can distort the evaluation results. For
+example, previous related works [3], [4], [5], [11], [12], [13]
+follow [14], using the 8-pixel width lane lines to train the model
+and using the 2-pixel width lane lines to evaluate the model
+performance. This inconsistency can cause models with more
+complete lane line predictions to be evaluated worse because
+they predict lane lines closer to the width of the 8-pixel train-
+ing labels, but when compared with 2-pixel testing labels, the
+additional predicted pixels are counted as false positives (FP).
+To address or alleviate the above limitations, we propose a
+real-time Transformer-based multi-task model, named RMT-
+PPAD. For the detection branch, RMT-PPAD is built upon
+RT-DETR [15], an object detection model. It avoids heavy
+post-processing like non-maximum suppression (NMS), which
+helps RMT-PPAD maintain real-time inference for panoptic
+driving perception. For the segmentation tasks, we propose a
+unified adaptive segmentation decoder (UASD), which performs
+drivable area segmentation and lane line segmentation within
+a unified architecture by combining multi-scale features from
+different semantic levels. Specifically, UASD uses a learnable
+weight tensor to adjust the contribution of each feature scale
+for each task. This allows the model to automatically learn
+task-specific scale preferences during training, thereby avoiding
+the manual design of task-specific segmentation structures for
+different segmentation tasks. Additionally, a key contribution
+of our model is a lightweight gate control with an adapter
+(GCA) module. Specifically, the adapter extracts branch-specific
+features for the detection and segmentation branches while re-
+taining shared features. The gate control module then adaptively
+fuses the shared and branch-specific features to alleviate negative
+transfer. Due to its lightweight design, GCA can be deployed
+at multiple feature scales, while the resulting RMT-PPAD still
+achieves real-time inference. Another important contribution of
+RMT-PPAD is addressing the label inconsistency in lane line
+segmentation. Our visual and quantitative analyses indicate that
+using different lane line label widths for training and testing
+can distort the evaluation results. To address this issue, we
+align the lane line label representation between training and
+testing. Specifically, we dilate the testing labels to match the
+lane line width used in the training labels. This simple yet
+effective adjustment provides a fair evaluation for lane line
+segmentation.
+We validate the effectiveness of the proposed model and
+modules through experiments and ablation studies. Specifically,
+we evaluate our model on the BDD100K [16] dataset. For lane
+line segmentation, we report results under both the prior labels
+and the dilated labels, while the main comparison is based on the
+results under the dilated labels. Under this setting, RMT-PPAD
+achieves leading performance among the compared open-source
+MTL baselines. Meanwhile, RMT-PPAD maintains real-time
+inference. Moreover, we also test RMT-PPAD and compare
+it to YOLOPX on real-world driving scenarios beyond the
+public dataset. The qualitative results suggest that RMT-PPAD
+produces consistent perception outputs across the evaluated
+scenarios. Our key contributions can be summarized as follows:
+1) We design a real-time Transformer-based multi-task
+model (RMT-PPAD) that jointly addresses object
+detection, drivable area segmentation, and lane line seg-
+mentation in a single network.
+2) We propose a lightweight GCA module that extracts
+branch-specific features for the detection and segmen-
+tation branches and adaptively fuses them with shared
+features to alleviate negative transfer.
+3) We design a UASD that performs the two segmentation
+tasks within a unified architecture while automatically
+learning task-specific weights for multi-scale features.
+This avoids manually designed task-specific segmentation
+structures while adaptively combining fine-grained spatial
+details and high-level semantic information.
+4) We identify the mismatch between the lane line label
+widths used for training and testing in previous works.
+To address this, we propose a simple yet effective method
+that dilates the testing labels to better match the lane line
+width used in the training labels.
+5) We implement extensive experiments, ablation studies,
+additional analyses, and real-world scenario evaluations
+to support the effectiveness of RMT-PPAD. Among the
+compared open-source MTL baselines on the BDD100 K
+dataset, RMT-PPAD achieves leading performance. For
+lane line segmentation, the primary performance compar-
+ison is based on the results under the proposed dilated
+labels.
+II. RELATED WORK
+A. Object Detection
+Object detection aims to locate and identify objects within
+an image. With the rapid development of deep learning, ob-
+ject detection has shifted from traditional approaches to deep
+learning-based methods. Deep learning-based methods can be
+further divided into anchor-based detectors [17], [18], anchor-
+free detectors [19], [20], and Transformer detectors [21], [22].
+Anchor-based methods generate dense anchor boxes of vari-
+ous scales and aspect ratios over the image feature map. Then,
+these anchors are classified as either positive or negative sam-
+ples based on a specific label assignment strategy. The model
+subsequently predicts the class and the bounding box offsets
+for the positive anchors to output the final detection results.
+However, anchor-based methods face challenges such as sen-
+sitivity to hyperparameters and reliance on prior knowledge for
+anchor aspect ratio. To address these limitations, anchor-free
+methods were proposed, which allow the model to directly learn
+object locations and shapes instead of pre-defined anchors. To
+avoid hand-designed components, such as anchor generation
+and NMS procedure, a Transformer-based end-to-end method
+(DETR [21]) was proposed. It eliminates the need for prior
+knowledge by formulating detection as a direct set prediction
+problem. Specifically, DETR directly predicts a fixed number
+of object queries, each corresponding to a potential object and
+uses bipartite matching loss to establish a one-to-one corre-
+spondence between predicted outputs and ground truth objects.
+Although DETR achieves outstanding performance, it requires
+substantial computational resources. As a result, it is difficult to
+deploy in real-time systems. This limitation restricts its use in
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 3 =====
+WANG et al.: RMT-PPAD: REAL-TIME MULTI-TASK LEARNING FOR PANOPTIC PERCEPTION IN AUTONOMOUS DRIVING 23255
+time-sensitive applications such as autonomous driving. There-
+fore, RT-DETR [15] was proposed to address the challenge. It
+achieves efficient and real-time object detection by integrating
+an efficient hybrid encoder. In this work, we build RMT-PPAD
+based on RT-DETR because it achieves a good balance between
+accuracy, inference time, and computational complexity for the
+detection task.
+B. Semantic Segmentation
+Unlike object detection, semantic segmentation is a pixel-
+level operation. It requires classifying each pixel, including the
+background. To achieve accurate segmentation, high-resolution
+multi-scale features are essential. They capture both fine-grained
+spatial details and high-level semantic information. The se-
+mantic segmentation methods are mainly divided into region-
+based [23], [24], [25], fully convolutional network-based, and
+Transformer-based [26], [27] methods.
+Region-based semantic segmentation first proposes candidate
+regions and encodes them with features. Then, each region is
+classified independently, and the predicted label is propagated
+to all pixels within the region. However, this approach has a
+significant limitation in real-time inference applications because
+it has a multi-stage pipeline instead of an end-to-end pipeline. To
+address this limitation, a fully convolutional network [28] (FCN)
+was proposed. It directly predicts classification for each pixel.
+FCN can perform efficient pixel-level inference and end-to-end
+training by replacing fully connected layers with convolutional
+layers. However, its limited receptive field hinders global context
+modelling, often producing coarse segmentation. To address this
+limitation, DeepLab [29] and PSPNet [30] further improved
+FCN-based models by incorporating multi-scale context, atrous
+convolution, and pyramid pooling modules to better handle
+objects at different scales and improve boundary precision.
+Recently, Transformer-based methods were proposed, such as
+MaskFormer [26] and Mask2Former [27]. They formulate seg-
+mentation as a set prediction problem, where each output con-
+sists of a class and a soft mask representing a specific semantic
+region. They use a Transformer decoder with a set of learnable
+queries to directly predict a fixed number of semantic masks
+instead of performing per-pixel classification. This enables end-
+to-end segmentation with better global context modelling and
+flexible region assignment. Similar to Transformer-based de-
+tection models, they struggle to achieve real-time performance.
+To meet the real-time requirements of ADS, we propose a
+UASD, a lightweight unified convolutional decoder with learn-
+able task-specific multi-scale weights. Compared with prior
+panoptic driving perception methods [5], [11], [31] that typically
+use separate segmentation decoders for different tasks, UASD
+avoids manually designed task-specific segmentation structures
+while enabling adaptive multi-scale feature fusion for each task.
+C. Multi-Task Learning
+MTL aims to learn multiple related tasks simultaneously
+through shared representations [32]. In deep visual percep-
+tion models, this is commonly implemented with shared back-
+bones and task-specific components [33], [34]. Compared with
+separate models for each task, such a shared design can reduce
+redundancy and improve memory and inference efficiency [34].
+This advantage makes MTL well-suited for applications that
+require real-time performance, such as ADS. Currently, many
+works [3], [4], [5] have adopted MTL in panoptic driving
+perception, which usually includes tasks such as vehicle detec-
+tion, drivable area segmentation, and lane line segmentation.
+For example, YOLOP [5] introduces a simple yet effective
+architecture to achieve outstanding performance on BDD100 K.
+Nevertheless, there is an issue with YOLOP: negative transfer.
+Their ablation study shows that, except for Recall in object
+detection, all other metrics decrease compared to single-task
+learning. Although several related works following YOLOP
+have been proposed [3], [4], [11], [31], they mainly focus on
+MTL model architecture design and inference efficiency, and
+none of them consider the negative transfer issue. However,
+negative transfer is a classical challenge in MTL. It is critical to
+pay attention to negative transfer, as it can cause performance
+degradation and undermine the advantage of joint learning. To
+address this issue, we propose a lightweight gate control with an
+adapter module. The adapter extracts branch-specific features
+for the detection and segmentation branches while retaining
+shared representations. The gate control module then adaptively
+fuses the shared and branch-specific features for each branch.
+In this way, each branch can emphasize relevant shared features
+while suppressing irrelevant ones, thereby alleviating negative
+transfer between tasks.
+III. PROPOSED METHODOLOGY
+A. Model Overview
+RMT-PPAD is built on RT-DETR [15] and consists of a back-
+bone, an efficient hybrid encoder, six GCA modules, a detection
+decoder, and a segmentation decoder. The overview of our
+proposed model is illustrated in Fig. 2. Specifically, we follow
+RT-DETR to use HGNetV2-L1 as the backbone to extract the
+features. Then, we feed the last three stages' features (S3, S4, S5)
+from the backbone into the efficient hybrid encoder. The efficient
+hybrid encoder consists of attention-based intra-scale feature
+interaction (AIFI) and the CNN-based cross-scale feature-fusion
+module (CCFM) to rapidly process the multi-scale features.
+Subsequently, for each of the three multi-scale feature maps
+from the CCFM, one GCA module is used in the detection
+branch and another in the segmentation branch. Thus, six GCA
+modules are employed in total to alleviate negative transfer (see
+Section III-B). Finally, the fused multi-scale features are fed into
+the detection and segmentation decoders to generate the outputs
+for object detection, drivable area segmentation, and lane line
+segmentation (see Section III-C).
+B. Gate Control With an Adapter
+To alleviate negative transfer, we propose the GCA module.
+It captures branch-specific features from shared representations
+and adaptively fuses them with shared features. This module
+1https://github.com/PaddlePaddle/PaddleDetection/blob/develop/ppdet/
+modeling/backbones/hgnet_v2.py
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 4 =====
+23256 IEEE TRANSACTIONS ON MOBILE COMPUTING, VOL. 25, NO. 12, DECEMBER 2026
+Fig. 2. Overview of RMT-PPAD architecture.
+allows each branch to emphasize relevant shared features while
+suppressing irrelevant features, thereby reducing gradient con-
+flicts and alleviating negative transfer. The GCA structure is
+illustrated in Fig. 3. Specifically, it consists of an adapter and a
+dynamic gate. The multi-scale feature outputs from the efficient
+hybrid encoder are fed into GCA separately. Owing to the
+lightweight design of GCA, which uses simple convolutional
+layers with intermediate channel reduction to minimize compu-
+tational overhead, we can apply a separate GCA module at each
+scale while maintaining real-time performance. In each mod-
+ule, the adapter applies a 1 × 1 convolution for cross-channel
+transformation, followed by a depthwise separable convolution.
+Batch normalization (BN) and sigmoid linear unit (SiLU) are
+applied after each block. This process extracts fine-grained
+branch-specific features without disrupting the shared features.
+The resulting features are concatenated with the shared features
+along the channel dimension to form a combined representation
+for subsequent gating.
+For the gate part, it primarily includes three modules: channel
+attention (CA), spatial attention (SA), and fusion gate module
+(FGM). Their outputs are Cgate, Sgate, and FGgate, respec-
+tively. Specifically, we adopt a squeeze-and-excitation [35] (SE)
+style CA, which learns what channels to emphasize when fusing
+the two streams. In contrast, SA is responsible for learning which
+spatial locations (pixels) within each channel are most important.
+The final module, FGM, is responsible for learning a per-channel
+gating map that dynamically balances global channel attention
+and local spatial attention. Then, we use FGgate to fuse the
+Cgate and Sgate to obtain the attention map (gate). The formula
+is shown as follows:
+gate =[FGgate ·Cgate +(1-FGgate) ·Sgate]gmax gmin (1)
+where [·]gmax gmin denotes clipping to the range [gmin,gmax].This
+prevents either the shared or branch-specific features from being
+fully suppressed or becoming fully dominant.
+Finally, the output is obtained through residual interpolation
+to fuse the shared features (shared) and branch-specific features
+(branch). The formula is shown as follows:
+Out = shared + gate· (branch-shared) (2)
+C. Decoders
+The decoder processes the feature maps from the encoder
+to produce task-specific predictions. This includes predicting
+object classes, their corresponding bounding boxes, and masks.
+In our work, we implement this using two separate decoders: the
+detection decoder and the segmentation decoder.
+Detection decoder: Because the RT-DETR [15] decoder
+achieves a good balance between speed and accuracy, we follow
+its design for our object detection decoder. This decoder reduces
+inference time and avoids NMS during post-processing. The
+structure of the detection decoder is shown in Fig. 4. Specifically,
+its inputs are three different scale feature maps (S3det, S4det,
+and F 5det), which are from three GCAs in the detection branch.
+First, each feature map is flattened and concatenated into a single
+sequence. Then, we adopt IoU-aware query selection to select
+a fixed number of encoder features as initial object queries for
+the decoder. Finally, the decoder with auxiliary prediction heads
+iteratively optimizes object queries to generate bounding boxes
+(Bboxes) and confidence scores (Scores).
+Segmentation decoder: We adopt a UASD for the two seg-
+mentation tasks. This design differs from previous panoptic
+driving perception methods [3], [4], [11]. We perform both
+segmentation tasks within a unified architecture. This design
+aims to maintain segmentation performance while keeping the
+segmentation branch lightweight for real-time inference. Ad-
+ditionally, previous works usually rely on manually designed
+task-specific segmentation structures for different segmentation
+tasks because different tasks prefer different feature scales. This
+requires prior knowledge and extensive experiments for tuning.
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 5 =====
+WANG et al.: RMT-PPAD: REAL-TIME MULTI-TASK LEARNING FOR PANOPTIC PERCEPTION IN AUTONOMOUS DRIVING 23257
+Fig. 3. Overview of GCA structure. DW Conv denotes depthwise convolution.
+C is the number of channels, and R is the channel reduction ratio in attention
+modules.
+Fig. 4. Structure of the detection decoder. Grey boxes are multi-scale feature
+tokens, purple boxes are the selected object queries, and the colored boxes
+illustrate the predicted classification scores and bounding boxes for each object
+query.
+In UASD, we use a learnable weight tensor to automatically
+adjust the contribution of each feature scale for each segmenta-
+tion task during training. The structure of the proposed UASD
+is illustrated in Fig. 5. Specifically, the inputs are multi-scale
+feature maps (S3seg , S4seg , and F 5seg ) from the three GCAs
+in the segmentation branch. We first feed each feature map
+into a 1x1 convolutional layer to project all the features into
+the same number of channels for subsequent steps. Then we
+upsample S4seg and F 5seg to match the resolution of S3seg
+Fig. 5. Structure of our proposed segmentation decoder (UASD). α is a
+learnable task-specific multi-scale weight tensor.
+through bilinear interpolation. We then stack the feature maps
+along a new dimension, producing a tensor that aggregates
+multi-scale information for subsequent weighting. Meanwhile,
+we adopt a learnable 2 × 3 tensor α, which is normalized via
+softmax, to obtain the task-specific weights for different feature
+scales. Here, the task-specific weights are learned separately for
+drivable area segmentation and lane line segmentation to capture
+their different multi-scale feature preferences. The learnable
+tensor α is optimized automatically during training. Next, we
+broadcast α to the shape of the stacked feature tensor and
+perform element-wise multiplication, thereby weighting each
+scale's feature map. Then, we sum over the scale dimension of
+the stacked tensor to produce a weighted multi-scale feature
+map for each segmentation task. Each resulting feature map
+has the same spatial size as S3seg, so we use deconvolutional
+layers to recover it to the original input image size. Finally, each
+upsampled feature map is fed into a refinement head to produce
+the mask for the corresponding segmentation task.
+D. Lane Line Label and Evaluation Metrics
+In this subsection, we analyze the lane line testing labels
+and evaluation metrics used in previous studies [3], [4], [5],
+[11], [12], [13] and propose more reasonable labels for lane line
+testing.
+In [3], the authors made two observations regarding lane
+line evaluation metrics: 1. The evaluation metric intersection
+over union (IoU) is generally low. 2. Pixel accuracy reflects
+lane detection performance more accurately. Motivated by these
+observations, we further investigate the underlying reasons and
+assess their validity. Through an example combining visual and
+numerical results, we identify two issues:
+1) The mismatch between the training and testing lane line
+label widths can distort the evaluation.
+To show this issue, we select a sample named b9e91422-
+944c7a2f from the BDD100K [16] dataset. Comparing Fig. 6(b)
+and 6(f) with 6(a), YOLOPX appears to produce more complete
+lane line predictions than A-YOLOM in this visual example.
+However, the quantitative result of IoU is the converse. Com-
+paring results in Fig. 6(c) and 6(g), the IoU result shows that
+A-YOLOM performs better than YOLOPX. This conflict arises
+because the testing labels use 2-pixel widths for the lane line.
+However, the training labels use 8-pixel widths [14]. Therefore,
+when the predicted mask more closely matches the width of
+the 8-pixel training labels, the number of false positives also
+increases, which negatively affects the IoU and can distort the
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 6 =====
+23258 IEEE TRANSACTIONS ON MOBILE COMPUTING, VOL. 25, NO. 12, DECEMBER 2026
+Fig. 6. Illustration of the lane line testing labels issue. (a) shows the prior 2-pixel ground truth (GT), which corresponds to the testing labels used in previous
+works for lane line evaluation. (e) shows the proposed dilated 8-pixel GT. (b) and (f) are predictions from A-YOLOM(n) and YOLOPX models, respectively. (c)
+and (g) are comparisons between 2-pixel GT (red) and prediction (white), where green color means overlap area. (d) and (h) are comparisons between 8-pixel GT
+and prediction.
+TABLE I
+CONFUSION MAT R I X STATISTICS CORRESPONDING TO FIG. 6(C),FIG. 6(D),FIG.
+6(G), AND FIG.6(H)
+evaluation of model performance. Next, we use formulas and
+the confusion matrix to further analyze this issue.
+IoU is defined as follows:
+IoU = TP TP + FN + FP (3)
+where TP corresponds to the green areas in Figs. 6(c), 6(d), 6(g),
+and 6(h), indicating that true foreground pixels are correctly
+predicted as foreground. FN corresponds to the red areas,
+indicating true foreground pixels that are predicted as back-
+ground (missed detections). FP corresponds to the white areas,
+indicating true background pixels that are predicted as fore-
+ground (false detections). The confusion matrix statistics for
+Figs. 6(c), 6(d), 6(g), and 6(h) are summarized in Table I, where
+TN denotes true negatives, meaning that background pixels are
+correctly predicted as background.
+For both A-YOLOM and YOLOPX, the confusion matrix
+statistics in Table I show that, compared with the 8-pixel GT,
+evaluation under the 2-pixel GT leads to much higher FP.A
+larger FP corresponds to a larger white region in the visualiza-
+tion. This is because the predicted lane line has an 8-pixel width,
+whereas the ground truth has a 2-pixel width. As illustrated
+in Fig. 7, the darker grey area denotes TP, and the lighter
+grey area denotes FP. Therefore, when the predicted lane line
+Fig. 7. Illustration of lane lines. The darker grey area is a 2-pixel lane line,
+and the darker grey plus lighter grey area is an 8-pixel lane line.
+more closely matches the wider lane line representation used for
+training and covers more TP pixels, it also introduces more FP
+pixels. In the ideal case, the increase ratio is TP : FP =1:3.
+We check the labels used in previous works (2-pixel) and find
+that they are not strictly 2 pixels wide for all lane lines. Some lane
+lines are 3 pixels wide, while the effective width of slanted lane
+line segments may vary because of rasterization on the discrete
+pixel grid. After the dilation operation, the lane lines have an
+effective width of approximately 8 or 9 pixels, depending on their
+original width and orientation. Similar width variations are also
+observed in the training labels. Specifically, we apply morpho-
+logical dilation using a 7 × 7 elliptical structuring element. For
+a horizontal or vertical lane line, the dilation extends the line by
+3pixels on each side in the direction perpendicular to the line. For
+a slanted lane line segment, the effective width after dilation may
+vary slightly with its orientation because the discrete elliptical
+structuring element is only an approximation to a continuous
+disk. However, we believe that this minor orientation-dependent
+variation is acceptable. Comparing Fig. 6(d) and Fig. 6(h),
+YOLOPX achieves a higher IoU than A-YOLOM, which is
+consistent with the visual comparison. Table I further shows that,
+compared with the prior labels (2-pixel GT), the dilated labels
+(8-pixel GT) make the predicted mask closer to the ground truth,
+resulting in more TP and fewer FP. These results demonstrate
+that the dilated labels better align with the training labels and
+provide a fair evaluation setting for lane line segmentation.
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 7 =====
+WANG et al.: RMT-PPAD: REAL-TIME MULTI-TASK LEARNING FOR PANOPTIC PERCEPTION IN AUTONOMOUS DRIVING 23259
+TABLE II
+CONFUSION MAT R I X STATISTICS FOR 8-PIXEL GT WITH 2-PIXEL GT
+2) Pixel accuracy metrics do not comprehensively reflect the
+true lane line performance of the model.
+Previous works [3], [5], [13], [31] use pixel accuracy (ACC)
+as the evaluation metric for lane line segmentation. However,
+they essentially use Recall to calculate the ACC for the lane
+line task. For example, the ACC formula2 used in YOLOP [5]
+is defined as follows:
+LineAccuracy = TP TP +FN (4)
+This ACC formula does not penalize over-segmentation. A
+model can label many extra background pixels as lane lines
+and still obtain a high ACC because FP is not included in the
+formula.
+To further illustrate this issue, we experiment with the 8-pixel
+GT as the predicted mask and the 2-pixel GT as the label. The
+confusion matrix statistics are shown in Table II. According
+to (4), the corresponding ACC is 1.0, indicating that ACC can
+remain high as long as the predicted mask covers the ground-
+truth lane line pixels, because the number of false negatives is
+small or zero. Therefore, focusing on lane line pixel accuracy
+alone [3] does not sufficiently characterize lane line segmen-
+tation performance. It should be combined with other metrics,
+such as IoU,F1 score, and boundary F-score (BFScore) [36].
+E. Loss Functions
+RMT-PPAD adopts an end-to-end training strategy. There-
+fore, the objective includes multiple loss functions for different
+tasks. Specifically, it is composed of one detection and two
+segmentation loss functions. The formula is shown as follows:
+L = Ldet +Lsegda +Lsegll (5)
+whereLdet is for object detection task,Lsegda is for drivable area
+segmentation task, and Lsegll is for lane line segmentation task.
+1) Detection Task: RMT-PPAD follows RT-DETR [15] and
+uses the standard DETR [21] bipartite matching loss, with
+an additional denoising branch to accelerate convergence and
+stabilize the queries.
+Denote a fixed-size set of N predictions by {(ˆbi, ˆpi)}N i=1,
+where ˆbi ∈ R4 are bounding-box coordinates and ˆpi ∈ RC are
+class logits, where C is the number of classes in detection.
+TheM ground-truth objects are{(bj,cj )}M j=1,bj ∈ R4,cj ∈
+{1,...,C}. The overall Ldet consists of two parts:
+Ldet = LDETR +Ldn (6)
+where LDETR follows DETR [21] and consists of two parts:
+LDETR = Lcore +Laux (7)
+2https://github.com/hustvl/YOLOP/blob/main/lib/core/evaluate.py#L198
+Specifically, it first uses the Hungarian algorithm to find the op-
+timal one-to-one matchingσ∗ between predictions and ground-
+truth targets. Then, it minimizes a matching cost combining
+classification probability and bounding-box similarity. After
+matching, it computes a loss asLcore:
+Lcore = Lmatch cls +Lbbox +Lunmatch cls (8)
+Lmatch cls = η M
+M∑
+j=1
+Lcls
+(
+ˆpσ∗(j),cj
+)
+(9)
+Lbbox = β M
+M∑
+j=1
+‖‖bj - ˆbσ∗(j) ‖‖ 1
++ γ M
+M∑
+j=1
+(
+1- GIoU(bj, ˆbσ∗(j)) ) (10)
+Lunmatch cls = η N -M ∑ i/∈σ∗([1,M ]) Lcls ( ˆpi, 0 ) (11)
+whereLcls denotes the Varifocal Loss [37]. Specifically, matched
+predictions use IoU-aware classification targets, whereas un-
+matched predictions use all-zero classification targets. η, β,
+and γ denote the loss weights for the classification, L1 loss,
+and GIoU [38] loss, respectively. To speed up convergence, an
+auxiliary lossLaux is introduced. Specifically, the core detection
+loss is applied to the firstL- 1 decoder layers, separately. The
+losses from these layers are then summed:
+Laux =
+L-1∑
+l=1
+L(l) core (12)
+whereL(l) core denotes the core detection loss computed on thel-th
+layer's predictions.
+Ldn is a denoising loss, which aims to accelerate training
+convergence and stabilize the query learning process. For each
+image in a training batch, positive and negative denoising queries
+are generated by applying perturbations to the ground-truth
+boxes and class labels. Specifically, let Mmax denote the max-
+imum number of ground-truth objects in an image within the
+current batch. Given the denoising hyperparameter Ndn = 100,
+the number of denoising groupsG and the length of the padded
+denoising-query sequence K for each image are calculated as
+G =max
+(⌊ Ndn
+Mmax
+⌋
+, 1
+)
+,K=2GMmax. (13)
+Each group contains one set of positive queries and one set of
+negative queries. We denote the corresponding denoising outputs
+by
+{
+(ˆbdn k , ˆpdn k ) }K k=1. (14)
+The denoising outputs are supervised using a denoising coun-
+terpart of LDETR:
+Ldn = Ldn DETR ( {ˆbdn k , ˆpdn k }K k=1,{bj,cj}M j=1 ) . (15)
+Here, Ldn DETR uses the same loss terms as LDETR, but adopts
+predefined assignments for positive denoising queries instead of
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 8 =====
+23260 IEEE TRANSACTIONS ON MOBILE COMPUTING, VOL. 25, NO. 12, DECEMBER 2026
+Hungarian matching. Negative denoising queries are supervised
+only by all-zero classification targets.
+2) Segmentation Task: We individually design loss functions
+for drivable area segmentation Lsegda and lane line segmentation
+Lsegll .
+For drivable area segmentation, due to its large and contigu-
+ous features, we use a Focal Loss [39] to handle foreground-
+background imbalance and a Binary Cross-Entropy loss to en-
+force region consistency:
+Lsegda = λfl LFL
+(
+ˆyda,yda
+)
++ λbce LBCE
+(
+ˆyda,yda
+)
+(16)
+where ˆyda and yda denote the predicted logit map and ground-
+truth mask for the drivable area, respectively. λfl and λbce are
+weights of the Focal Loss and Binary Cross-Entropy loss, re-
+spectively.
+In contrast, lane lines are typically narrow and sparse, mak-
+ing missed detections more likely. Therefore, we use Focal
+Loss [39] to handle foreground-background imbalance and
+Tversky Loss [40] to penalize false negatives strongly:
+Lsegll = λfl LFL
+(
+ˆyll,yll
+)
++ λtv LTV
+(
+ˆyll,yll
+)
+(17)
+where ˆyll and yll denote the predicted logit map and ground-truth
+mask for lane lines, respectively. λfl and λtv are weights of the
+Focal Loss and Tversky loss, respectively.
+IV. EXPERIMENTS AND RESULTS
+In this section, we introduce our experiment details, including
+the dataset, evaluation metrics and setup. Then, we evaluate
+RMT-PPAD on the BDD100 K dataset and compare it to open-
+source MTL baselines. We analyze performance based on quan-
+titative and visualization results. We also present comprehensive
+ablation and sensitivity analyses to evaluate the effectiveness of
+our proposed modules. Additionally, we present visualization
+results in real-world scenarios.
+A. Experiment Details
+1) Dataset: The BDD100K [16] is a broadly used dataset
+for autonomous driving research. It includes 100 K annotated
+images with support for multiple perception tasks. Additionally,
+BDD100 K is notable for its diverse scene types and diverse
+weather conditions. This heterogeneity makes BDD100 K par-
+ticularly suitable for evaluating model performance in panoptic
+driving perception tasks. The dataset is split into three subsets:
+70 K images for training, 10 K for validation, and 20 K for
+testing. As the test set annotations are not available, we follow
+the setting in previous works [4], [5], [11]. All evaluations
+are conducted on the validation set. Additionally, the object
+detection task focuses exclusively on the "vehicle" category,
+which includes cars, buses, trucks, and trains.
+2) Evaluation Metrics: For object detection, we adopt
+mAP50 and Recall as the metrics. mAP50 measures the av-
+erage precision across all classes when the predicted bounding
+box overlaps the ground truth by at least 50%. It reflects the
+model's overall accuracy in both localization and classification.
+Recall indicates the model's ability to detect all relevant ob-
+jects. It measures the ratio of true positives to the total number
+of ground-truth instances. For drivable area segmentation, we
+adopt mean intersection over union (mIoU) as the evaluation
+metric. It calculates the average overlap between predicted and
+ground-truth masks. For lane line segmentation, we have already
+discussed evaluation metrics in Section III-D: IoU and ACC. In
+addition, we report the F1 score and BFScore [36] to provide
+a more comprehensive evaluation of lane line segmentation.
+The F1 score jointly considers missed lane line pixels and
+falsely predicted lane line pixels, corresponding to FN and FP,
+respectively, and therefore provides a more balanced pixel-level
+evaluation than ACC. BFScore measures the boundary agree-
+ment between predicted and ground-truth lane lines under a
+predefined tolerance, making it suitable for thin lane structures
+that are sensitive to boundary alignment. For a fair comparison,
+we apply the same batch-level evaluation protocol to all methods,
+following YOLOP [5], YOLOPX [3], and A-YOLOM [4], rather
+than using a global-level protocol. The boundary tolerance for
+BFScore is set to 2 pixels for all compared methods.
+Additionally, we include the FPS metric, which measures the
+model's speed and efficiency by calculating how many frames it
+can process per second. FPS also reflects the model's ability to
+handle tasks in real-time. A higher FPS indicates a faster model.
+FPS can be calculated as:
+FPS = N t , (18)
+where N is the number of frames processed, and t is the
+processing time.
+3) Experimental Setup and Implementation: We compare
+RMT-PPAD with the open-source MTL baselines in panoptic
+driving perception tasks. Specifically, we compare our model
+with YOLOPX [3], A-YOLOM(n), A-YOLOM(s) [4], Hybrid-
+Nets [11], and YOLOP [5] on the BDD100 K dataset. Since
+existing works do not report lane line segmentation results under
+the proposed dilated labels and do not provide the F1 score
+or BFScore, we reproduce the compared open-source MTL
+baselines for fair comparison. In Section IV-B1, we report results
+under both the prior 2-pixel labels and the proposed dilated labels
+for all compared methods. The results under the prior labels
+are retained both to preserve comparability with the previous
+evaluation setting and to examine how the mismatch between the
+prior 2-pixel testing labels and the 8-pixel training labels affects
+lane line segmentation performance. However, as discussed in
+Section III-D, the mismatch between the prior 2-pixel testing
+labels and the 8-pixel training labels can distort the evaluation
+of lane line segmentation. Therefore, the primary performance
+comparison is based on the results under the dilated labels. The
+ablation studies and additional analyses in Section IV-C are also
+conducted using the dilated labels for fair comparison across
+different model configurations and hyperparameter settings.
+We train our model using the SGD optimizer with a learning
+rate of 0.01, momentum of 0.9, and a weight decay of 0.0005.
+We begin training with a warm-up for 3 epochs. During this
+stage, the momentum of the SGD optimizer is set to 0.8, and the
+learning rate for biases is initialized at 0.1. A cosine learning
+rate schedule is used to control the learning rate during training,
+enabling gradual and smooth decay. Additionally, we resize the
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 9 =====
+WANG et al.: RMT-PPAD: REAL-TIME MULTI-TASK LEARNING FOR PANOPTIC PERCEPTION IN AUTONOMOUS DRIVING 23261
+TABLE III
+QUANTITATIVE COMPARISON OF RMT-PPAD AND OPEN-SOURCE MTL BASELINES ON THE BDD100 K DATA S E T
+input images from 1280 × 720 to 640 × 640. For the proposed
+GCA module, we set the channel reduction ratio to R =8, and
+the clipping bounds to gmin =0.05 and gmax =0.95.Forloss
+function coefficients, we follow [4], [15] to set η =1, β =5,
+γ =2, λfl =24, λbce =8, and λtv =8. During inference, we
+apply segmentation mask thresholds of 0.45 for drivable area
+and 0.9 for lane line. We train the model with a batch size of 45
+for 250 epochs on three RTX 4090 GPUs for around 70 hours.
+All FPS-related evaluation experiments are performed on a
+single RTX 4090 GPU without inference accelerators, such as
+TensorRT or ONNX Runtime. The evaluation batch size is set
+to 1.
+B. Experimental Results
+1) Quantitative Results: We compare RMT-PPAD with
+reproduced results from YOLOP,3 YOLOPX,4 HybridNets,5
+A-YOLOM(n), and A-YOLOM(s).6 The results are shown
+in Table III. RMT-PPAD achieves competitive efficiency and
+leading performance among the compared open-source MTL
+baselines on the BDD100 K dataset. Specifically, RMT-PPAD
+achieves the best mAP50 of 84.9% and Recall of 95.4% in object
+detection. This outperforms all other compared open-source
+baselines. For drivable area segmentation, RMT-PPAD achieves
+the best mIoU of 92.6%, indicating superior performance in road
+understanding. For lane line segmentation, when evaluated using
+the prior 2-pixel testing labels, RMT-PPAD achieves the highest
+ACC, indicating fewer missed lane pixels. Because ACC does
+not penalize FP, pixels extending beyond the narrow testing
+labels do not reduce ACC but lead to relatively lower IoU and
+F1 score. The same width mismatch also causes more predicted
+boundaries to fall outside the tolerance used by BFScore,
+resulting in a relatively lower BFScore. These behaviours are
+consistent with the analysis in Section III-D and Fig. 6. As de-
+scribed in Section IV-A3, the primary performance comparison
+is based on the results under the dilated labels. In this evaluation
+setting, RMT-PPAD achieves the best IoU of 56.8%, F1 score
+of 66.5%, and BFScore of 81.4%. RMT-PPAD also achieves an
+ACC of 84.7%, which is reported as an auxiliary metric.
+Although RMT-PPAD has a relatively large parameter count,
+it achieves 32.6 FPS. This exceeds the 30 FPS threshold
+3https://github.com/hustvl/YOLOP
+4https://github.com/jiaoZ7688/YOLOPX
+5https://github.com/datvuthanh/HybridNets
+6https://github.com/JiayuanWang-JW/YOLOv8-multi-task
+commonly adopted for real-time processing in prior studies on
+autonomous driving [41].
+2) Visualization Results: Fig. 8 shows the visualization re-
+sults. We present a comparison of different methods under
+diverse driving scenarios, including night, snow, rain, and day-
+time conditions. The qualitative results show that RMT-PPAD
+produces consistent visual results for segmentation and detection
+in the evaluated examples.
+In the night scenario, RMT-PPAD effectively segments the
+drivable areas and lane lines, whereas other methods produce
+inaccurate drivable areas or blurry and fragmented lane lines,
+especially for YOLOP, HybridNets and A-YOLOM. In the snow
+scenario, RMT-PPAD shows better detection results in the shown
+example, whereas YOLOP and YOLOPX fail to distinguish ve-
+hicles from the snow-covered background, leading to incorrect
+identification of part of the building as a vehicle. In the rain
+scenario, raindrops on the camera lens add noise to the cap-
+tured images. This destroys fine-grained features and makes the
+segmentation task more challenging. RMT-PPAD handles rainy
+conditions effectively. It produces more accurate and smoother
+lane line segmentation. Other methods often show fragmented
+or imprecise lane markings in rainy scenes. Additionally, they
+also struggle to maintain accurate drivable area segmentation,
+especially for YOLOP. Finally, in the daytime scenario, most
+methods perform well. However, RMT-PPAD produces more
+consistent visual results in the challenging examples. Specifi-
+cally, our method detects partially occluded vehicles. Most other
+methods miss these vehicles. Additionally, our method is less
+affected by tree shadows in the shown example. Other methods
+produce fragmented lane lines or incorrect drivable areas under
+shadows.
+C. Ablation Studies and Additional Analyses
+To evaluate the proposed modules and overall RMT-PPAD
+design, we provide a set of ablation studies and additional anal-
+yses. First, we perform an ablation study of MTL, UASD, and
+GCA through quantitative comparisons. Second, we compare
+RMT-PPAD with RT-DETR-based FCN baselines to examine
+whether the performance gains are mainly attributable to the
+RT-DETR-based architecture or to the proposed MTL design.
+Third, we examine the learned multi-scale weights in UASD to
+verify whether the decoder captures task-specific scale prefer-
+ences. Fourth, we conduct a gradient similarity analysis to show
+that GCA can alleviate gradient conflicts across tasks. Fifth, we
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 10 =====
+23262 IEEE TRANSACTIONS ON MOBILE COMPUTING, VOL. 25, NO. 12, DECEMBER 2026
+Fig. 8. Visualization results comparison on different scenarios. From left to right are night, snow, rain, and daytime.
+TABLE IV
+ABLATION STUDY OF MTL, UASD, AND GCA
+perform a sensitivity analysis on the key GCA hyperparameters,
+including the channel reduction ratio and the gate clipping
+bounds. Finally, we study the effect of mask threshold selection
+for the segmentation tasks.
+1) Ablation Study of MTL, UASD, and GCA: To assess
+the effectiveness of MTL and the proposed UASD and GCA
+modules, we compare different configurations, as shown in
+Table IV. First, we train each task independently, including
+the "Detection only", "Drivable area only", and "Lane line
+only" settings, which serve as single-task baselines. Second, we
+evaluate "Seg. only w/o UASD", where the two segmentation
+tasks are jointly trained using manually designed task-specific
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 11 =====
+WANG et al.: RMT-PPAD: REAL-TIME MULTI-TASK LEARNING FOR PANOPTIC PERCEPTION IN AUTONOMOUS DRIVING 23263
+segmentation structures following YOLOPX [3]. This setting
+is compared with the two single-task segmentation baselines
+to evaluate whether segmentation-level MTL leads to perfor-
+mance improvement or degradation. Third, we evaluate "Seg.
+only" with UASD, which replaces these manually designed
+task-specific segmentation structures with learnable multi-scale
+feature weighting. This comparison assesses whether UASD can
+achieve comparable or better segmentation performance without
+manually designing task-specific segmentation structures for
+each segmentation task. Fourth, to analyze the impact of jointly
+learning all three tasks, we compare "RMT-PPAD w/o GCA"
+with both the "Detection only" and "Seg. only" settings. Finally,
+we compare RMT-PPAD with and without GCA under the same
+three-task MTL setting to evaluate the effectiveness of GCA.
+For the segmentation-level MTL comparison, we compare
+"Seg. only w/o UASD" with the "Drivable area only" and "Lane
+line only" settings. Jointly training the two segmentation tasks
+slightly improves drivable area segmentation but degrades lane
+line segmentation across all lane metrics, indicating that lane
+line segmentation is more sensitive to task interference under
+segmentation-level MTL. After replacing the manually designed
+task-specific segmentation structures with UASD, "Seg. only"
+maintains comparable drivable area performance and improves
+all lane line metrics compared with "Seg. only w/o UASD",
+while introducing negligible parameter overhead. These results
+show that UASD provides a more effective alternative to man-
+ually designed task-specific segmentation structures for the two
+segmentation tasks, particularly for lane line segmentation. The
+learned multi-scale weights of UASD are further analyzed in
+Section IV-C3 to interpret its task-specific scale preferences.
+For the three-task MTL comparison, we compare "RMT-
+PPAD w/o GCA" with the "Detection only" and "Seg. only"
+settings. Deploying the three corresponding single-task models
+separately requires 82.0 M parameters in total, whereas "RMT-
+PPAD w/o GCA" uses only 32.1 M parameters and is just 0.1 M
+larger than "Detection only". Therefore, the proposed MTL de-
+sign integrates all three tasks into a single model while substan-
+tially reducing the overall parameter requirement compared with
+separate single-task models. "RMT-PPAD w/o GCA" achieves
+slightly higher Recall but lower mAP50 than the "Detection
+only" setting. For the segmentation tasks, drivable area seg-
+mentation remains comparable, whereas lane line segmentation
+degrades across all metrics after introducing the detection task.
+These results suggest negative transfer in the three-task MTL
+setting, as reflected by the lower mAP50 and the degradation in
+lane line segmentation. After introducing the six GCA modules,
+RMT-PPAD improves all metrics under the same three-task
+MTL setting. Moreover, the six GCA modules introduce only
+2.2 M additional parameters due to their lightweight design with
+channel reduction and depthwise convolution. The role of GCA
+in alleviating negative transfer between tasks is further examined
+in Section IV-C4.
+2) Comparison With RT-DETR-Based FCN Baselines: Since
+RMT-PPAD extends RT-DETR from object detection to the
+MTL setting, we further construct RT-DETR-based MTL base-
+lines with a simple single-scale FCN segmentation decoder to
+examine whether the performance gains are mainly attributable
+to the high-performing RT-DETR-based architecture or our pro-
+posed MTL design. As shown in Table V, the FCN decoder is
+attached to individual feature scales, including S3seg, S4seg, and
+F 5seg, while keeping the remaining RT-DETR [15] architecture
+unchanged. Although RT-DETR provides a strong foundation
+for feature extraction and object detection, the results show
+that directly attaching a simple single-scale FCN segmenta-
+tion decoder does not naturally produce consistently strong
+performance across the extended segmentation tasks. Instead,
+segmentation performance varies noticeably with the selected
+feature scale. Specifically, S3seg achieves the best performance
+for both drivable area and lane line segmentation, indicating
+that relying only on S4seg or F 5seg may lose fine-grained spatial
+details that are difficult to recover after upsampling, including
+segmentation boundaries and small or thin structures. This effect
+is especially clear for lane line segmentation, where using F 5seg
+leads to substantial degradation due to the loss of spatial details
+for thin and sparse structures. In contrast, RMT-PPAD achieves
+stronger overall performance across detection and segmentation
+tasks. Notably, compared with the RT-DETR + FCN baselines,
+RMT-PPAD only increases the parameter count from 32.0 M
+to 34.3 M, while improving the overall multi-task performance.
+These results suggest that the gains are not solely attributable to
+the RT-DETR-based architecture or a simple increase in model
+parameters, but also result from the proposed MTL design.
+3) Analysis of Learned Multi-Scale Weights in UASD: To ex-
+amine whether UASD captures task-specific scale preferences,
+we further analyze the learned multi-scale weights. As shown in
+Table VI, the learned weights differ across the two segmentation
+tasks.
+For drivable area segmentation, F 5seg receives the largest
+weight, followed by S3seg. This indicates that drivable area
+segmentation mainly benefits from high-level semantic features,
+since drivable areas are usually large and continuous regions.
+Meanwhile, the contribution from S3seg indicates that low-level
+spatial details are still important for refining boundaries and
+preserving small drivable regions. In contrast, lane line segmen-
+tation assigns the largest weight to S4seg, followed by S3seg, with
+the smallest contribution from F 5seg. This is reasonable because
+lane lines are thin and sparse structures, and overly high-level
+features may weaken or lose fine lane details after repeated
+downsampling. Therefore, the combination of S3seg and S4seg
+better balances spatial resolution and semantic representation
+for lane line segmentation.
+These observations are consistent with the design intuition
+behind prior manually designed task-specific segmentation
+structures [3], [11], which use different feature levels to address
+different segmentation requirements. However, unlike fixed de-
+signs that manually specify feature usage for each segmentation
+task, UASD maintains a unified segmentation decoder and learns
+the contribution of each feature scale for each task. This enables
+adaptive multi-scale feature fusion while reducing the need for
+manually designed task-specific segmentation structures.
+4) Analysis of Gradient Similarity: To explore how GCA
+alleviates negative transfer in MTL, we analyze the gradient
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 12 =====
+23264 IEEE TRANSACTIONS ON MOBILE COMPUTING, VOL. 25, NO. 12, DECEMBER 2026
+TABLE V
+COMPARISON WITH RT-DETR-BASED MTL BASELINES USING A SINGLE-SCALE FCN SEGMENTATION DECODER
+TABLE VI
+LEARNED MULTI-SCALE WEIGHTS OF UASD FOR SEGMENTATION TASKS
+cosine similarities between task gradients on the shared feature
+extractor, including the backbone and efficient hybrid encoder.
+Using the well-trained RMT-PPAD models with and without
+GCA, we collect task gradients over one additional epoch with a
+batch size of 4, without updating the model parameters. For each
+mini-batch, the gradients of the three task losses with respect to
+the shared parameters are separately flattened and concatenated,
+and their pairwise cosine similarities are calculated. Fig. 9 shows
+the histograms of gradient cosine similarities for three task pairs
+obtained from RMT-PPAD with and without GCA.
+Without GCA, although many gradient cosine similarities are
+distributed around zero, some similarities extend to strongly
+negative values. This indicates severe task-gradient conflicts for
+some mini-batches, where the aggregate optimization direction
+preferred by one task in the shared parameter space can oppose
+that preferred by another task. Since conflicting gradients are
+a known optimization issue in MTL [42], [43], such strongly
+negative similarities suggest that the shared representation may
+receive contradictory update signals from different tasks. After
+introducing GCA, the strongly negative tails of the distributions
+are reduced across all three task pairs, with particularly clear
+reductions between object detection and drivable area segmen-
+tation and between object detection and lane line segmentation,
+as shown in Figs. 9(a) and 9(b). This overall reduction suggests
+that GCA helps alleviate gradient conflicts among tasks. The
+smaller change between drivable area segmentation and lane line
+segmentation is shown in Fig. 9(c). This is consistent with the
+branch-level design of GCA, which differentiates the detection
+and segmentation branches rather than the two segmentation
+tasks. Nevertheless, the gradient relationship between the two
+segmentation tasks may still be affected indirectly through the
+modified features in the segmentation branch. Together with the
+quantitative results in Table IV, where adding GCA improves
+all metrics under the same three-task MTL setting, the gra-
+dient similarity analysis provides further evidence that GCA
+helps reduce task conflicts and alleviate negative transfer in
+RMT-PPAD.
+5) Sensitivity Analysis of GCA: To evaluate the sensitivity of
+the proposed GCA module, we perform experiments for two key
+hyperparameters, namely the channel reduction ratio R in the
+attention modules and the clipping bounds (gmin,gmax) of the
+gate.
+Fig. 9. Gradient cosine similarity distributions for three task pairs. The hor-
+izontal axis shows gradient cosine similarity, and the vertical axis shows the
+number of samples per bin. Histograms without and with GCA are plotted above
+and mirrored below the horizontal axis, respectively.
+As shown in Table VII, reduction ratios of 4, 8, 16, and
+32 produce comparable overall performance across the three
+tasks, while the number of parameters decreases slightly as the
+reduction ratio increases. The variations in individual evaluation
+metrics are minor. These results indicate that GCA has limited
+sensitivity to the reduction ratio within the tested range.
+Table VIII reveals two main findings regarding the gate
+clipping bounds. First, compared with the default setting
+(0.05, 0.95), the settings (0, 1) and (0.025, 0.975) result in lower
+detection performance. In particular, removing the gate bounds
+by setting gmin =0and gmax =1decreases Recall from 95.4%
+to 94.4% and mAP50 from 84.9% to 83.0%. Compared with
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 13 =====
+WANG et al.: RMT-PPAD: REAL-TIME MULTI-TASK LEARNING FOR PANOPTIC PERCEPTION IN AUTONOMOUS DRIVING 23265
+TABLE VII
+SENSITIVITY ANALYSIS OF THE REDUCTION RATIO IN GCA
+TABLE VIII
+SENSITIVITY ANALYSIS OF THE CLIPPING BOUNDS IN GCA
+Fig. 10. Real-world scenario results. From left to right are nighttime, daytime, cloudy, and highway scenarios.
+the setting (0, 1), setting the clipping bounds to (0.025, 0.975)
+improves Recall to 94.8% and mAP50 to 84.3%, although these
+values remain lower than those under the default setting. These
+results support the effectiveness of the bounded gate design and
+indicate that keeping the clipping bounds sufficiently away from
+0 and 1 is beneficial for detection performance. This finding
+is consistent with the intended role of the clipping bounds in
+preventing either the shared or branch-specific features from
+being fully suppressed or becoming fully dominant. Second,
+the settings (0.05, 0.95), (0.075, 0.925), and (0.1, 0.9) produce
+comparable results across the three tasks, indicating limited
+sensitivity to the clipping bounds within this range.
+6) Mask Threshold of Segmentation Tasks: Table IX presents
+the segmentation results with different mask thresholds. For
+drivable area segmentation, the best mIoU is achieved at a
+threshold of 0.40 or 0.45. Therefore, we use 0.45 as the default
+threshold for drivable area segmentation. For lane line segmen-
+tation, since it is more sensitive to false positives, we primarily
+consider IoU, F1 score, and BFScore, while using ACC as an
+auxiliary reference. The results show that, at a threshold of 0.90,
+IoU and BFScore achieve their best results, while the F1 score
+ties for the best result. Therefore, we use 0.90 as the default
+threshold for lane line segmentation.
+TABLE IX
+SEGMENTATION PERFORMANCE AT DIFFERENT MASK THRESHOLDS
+D. Real-World Scenarios
+We also construct a real-world scenario dataset to evaluate
+the model's performance. Specifically, we capture several videos
+with a dash camera in Windsor, Ontario, Canada. We convert the
+videos into individual frames and combine them into a dataset.
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 14 =====
+23266 IEEE TRANSACTIONS ON MOBILE COMPUTING, VOL. 25, NO. 12, DECEMBER 2026
+We qualitatively compare RMT-PPAD and YOLOPX, a strong
+open-source baseline in Table III, on this dataset. This dataset in-
+cludes four scenarios: nighttime, daytime, cloudy, and highway.
+Fig. 10 shows the results on the real-world scenario dataset. The
+qualitative results indicate that RMT-PPAD produces consistent
+perception outputs across these evaluated real-world scenar-
+ios. Compared with YOLOPX, RMT-PPAD produces smoother
+lane line segmentation and more complete vehicle detections.
+Specifically, RMT-PPAD is more effective at detecting distant
+and partially occluded vehicles. At nighttime, YOLOPX fails to
+detect vehicles at gas stations and vehicles waiting on the right
+side. Under cloudy and highway scenarios, YOLOPX also fails
+to detect distant vehicles. However, RMT-PPAD can detect them
+in the same scenarios. These capabilities are crucial for panoptic
+driving perception, especially on highways, as early detection
+of such vehicles provides the system with more time to make
+decisions and control. These observations are consistent with
+the results shown in Fig. 8.
+V. C ONCLUSION
+In this work, we propose RMT-PPAD, a real-time
+Transformer-based multi-task model. RMT-PPAD jointly ad-
+dresses object detection, drivable area segmentation, and lane
+line segmentation in a single model while maintaining real-time
+inference. Specifically, we introduce a lightweight GCA module,
+which helps alleviate negative transfer by adaptively fusing
+shared and branch-specific features. Additionally, to avoid man-
+ually designed task-specific segmentation structures based on
+prior knowledge, we propose UASD, which automatically learns
+task-specific multi-scale feature weights within a unified archi-
+tecture during training. Moreover, we identify and address the
+mismatch between the lane line label widths used for training and
+testing, improving the fairness of lane line segmentation evalu-
+ation. Among the compared open-source MTL baselines on the
+BDD100 K dataset, RMT-PPAD achieves leading performance.
+For lane line segmentation, the primary performance comparison
+is based on the results under the proposed dilated labels. The
+ablation studies, RT-DETR-based FCN baseline comparison,
+learned UASD weight analysis, gradient similarity analysis, and
+sensitivity analyses further support the effectiveness of the pro-
+posed modules and overall RMT-PPAD design. Furthermore, we
+evaluate RMT-PPAD and YOLOPX in real-world scenarios. The
+qualitative results indicate that RMT-PPAD produces consistent
+perception outputs in the evaluated real-world scenarios. In fu-
+ture work, we plan to investigate model compression techniques
+to reduce the parameters of the MTL model while maintaining
+its strong performance.
+REFERENCES
+[1] S. Vandenhende, S. Georgoulis, W. Van Gansbeke, M. Proesmans, D.
+Dai, and L. Van Gool, "Multi-task learning for dense prediction tasks:
+Asurvey,"IEEE Trans. Pattern Anal. Mach. Intell., vol. 44, no. 7,
+pp. 3614-3633, Jul. 2022.
+[2] I. Yaqoob, L. U. Khan, S. A. Kazmi, M. Imran, N. Guizani, and C. S. Hong,
+"Autonomous driving cars in smart cities: Recent advances, requirements,
+and challenges," IEEE Netw., vol. 34, no. 1, pp. 174-181, Jan.-Feb. 2020.
+[3] J. Zhan, Y. Luo, C. Guo, Y. Wu, J. Meng, and J. Liu, "YOLOPX: Anchor-
+free multi-task learning network for panoptic driving perception," Pattern
+Recognit., vol. 148, 2024, Art. no. 110152.
+[4] J. Wang, Q. J. Wu, and N. Zhang, "You only look at once for real-
+time and generic multi-task," IEEE Trans. Veh. Technol., vol. 73, no. 9,
+pp. 12625-12637, Sep. 2024.
+[5] D. Wu et al., "YOLOP: You only look once for panoptic driving percep-
+tion," Mach. Intell. Res., vol. 19, no. 6, pp. 550-562, 2022.
+[6] W. Zhang, K. Wang, Y. Wang, L. Yan, and F.-Y. Wang, "A loss-balanced
+multi-task model for simultaneous detection and segmentation," Neuro-
+computing, vol. 428, pp. 65-78, 2021.
+[7] K. Ishihara, A. Kanervisto, J. Miura, and V. Hautamaki, "Multi-task learn-
+ing with attention for end-to-end autonomous driving," in Proc. IEEE/CVF
+Conf. Comput. Vis. Pattern Recognit., 2021, pp. 2902-2911.
+[8] P. Hu et al., "t-READi: Transformer-powered robust and efficient multi-
+modal inference for autonomous driving," IEEE Trans. Mobile Comput.,
+vol. 24, no. 1, pp. 135-149, Jan. 2025.
+[9] E. J. Roh, H. Baek, D. Kim, and J. Kim, "Fast quantum convolutional neural
+networks for low-complexity object detection in autonomous driving
+applications," IEEE Trans. Mobile Comput., vol. 24, no. 2, pp. 1031-1042,
+Feb. 2025.
+[10] Z. Ouyang, J. Niu, Y. Liu, and M. Guizani, "Deep CNN-based real-time
+traffic light detector for self-driving vehicles," IEEE Trans. Mobile Com-
+put., vol. 19, no. 2, pp. 300-313, Feb. 2020.
+[11] D. Vu, B. Ngo, and H. Phan, "HybridNets: End-to-end perception net-
+work," Pattern Recognit. Image Anal., vol. 35, pp. 106-118, 2025.
+[12] J. Guo, J. Wang, H. Wang, B. Xiao, Z. He, and L. Li, "Research on
+road scene understanding of autonomous vehicles based on multi-task
+learning," Sensors, vol. 23, no. 13, 2023, Art. no. 6238.
+[13] C. Han, Q. Zhao, S. Zhang, Y. Chen, Z. Zhang, and J. Yuan,
+"YOLOPv2: Better, faster, stronger for panoptic driving perception," 2022,
+arXiv:2208.11434.
+[14] Y. Hou, Z. Ma, C. Liu, and C. C. Loy, "Learning lightweight lane detection
+CNNs by self attention distillation," in Proc. IEEE/CVF Int. Conf. Comput.
+Vis., 2019, pp. 1013-1021.
+[15] Y. Zhao et al.„ "DETRs beat YOLOs on real-time object detec-
+tion," in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit., 2024,
+pp. 16965-16974.
+[16] F. Yu et al., "BDD100K: A diverse driving dataset for heterogeneous mul-
+titask learning," in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit.,
+2020, pp. 2636-2645.
+[17] R. Girshick, J. Donahue, T. Darrell, and J. Malik, "Rich feature hierar-
+chies for accurate object detection and semantic segmentation," in Proc.
+IEEE/CVF Conf. Comput. Vis. Pattern Recognit., 2014, pp. 580-587.
+[18] C.-Y. Wang, A. Bochkovskiy, and H.-Y. M. Liao, "YOLOv7: Train-
+able bag-of-freebies sets new state-of-the-art for real-time object detec-
+tors," in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit., 2023,
+pp. 7464-7475.
+[19] Y. Hao, J. Wu, Y. Yao, and Y. Guo, "A robust anchor-free detection method
+for SAR ship targets with lightweight CNN," IEEE Trans. Instrum. Meas.,
+vol. 74, 2025, Art. no. 5028319.
+[20] Z. Li, W. Liu, Z. Xie, X. Kang, P. Duan, and S. Li, "FAA-Det: Feature
+augmentation and alignment for anchor-free oriented object detection,"
+IEEE Trans. Geosci. Remote Sens., vol. 62, 2024, Art. no. 5539411.
+[21] N. Carion, F. Massa, G. Synnaeve, N. Usunier, A. Kirillov, and S.
+Zagoruyko, "End-to-end object detection with transformers," in Proc. Eur.
+Conf. Comput. Vis., 2020, pp. 213-229.
+[22] X. Zhu, W. Su, L. Lu, B. Li, X. Wang, and J. Dai, "Deformable DETR:
+Deformable transformers for end-to-end object detection," in Proc. Int.
+Conf. Learn. Representations (ICLR), 2020.
+[23] H. Caesar, J. Uijlings, and V. Ferrari, "Region-based semantic segmen-
+tation with end-to-end training," in Proc. Eur. Conf. Comput. Vis., 2016,
+pp. 381-397.
+[24] R. Girshick, J. Donahue, T. Darrell, and J. Malik, "Region-based convo-
+lutional networks for accurate object detection and segmentation," IEEE
+Trans. Pattern Anal. Mach. Intell., vol. 38, no. 1, pp. 142-158, Jan. 2016.
+[25] Y. He, W.-C. Chiu, M. Keuper, and M. Fritz, "STD2P: RGBD semantic seg-
+mentation using spatio-temporal data-driven pooling," in Proc. IEEE/CVF
+Conf. Comput. Vis. Pattern Recognit., 2017, pp. 4837-4846.
+[26] B. Cheng, A. Schwing, and A. Kirillov, "Per-pixel classification is not all
+you need for semantic segmentation," in Proc. Adv. Neural Inf. Process.
+Syst., 2021, vol. 34, pp. 17864-17875.
+[27] B. Cheng, I. Misra, A. G. Schwing, A. Kirillov, and R. Girdhar, "Masked-
+attention mask transformer for universal image segmentation," in Proc.
+IEEE/CVF Conf. Comput. Vis. Pattern Recognit., 2022, pp. 1290-1299.
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
+===== PAGE 15 =====
+WANG et al.: RMT-PPAD: REAL-TIME MULTI-TASK LEARNING FOR PANOPTIC PERCEPTION IN AUTONOMOUS DRIVING 23267
+[28] J. Long, E. Shelhamer, and T. Darrell, "Fully convolutional networks for
+semantic segmentation," in Proc. IEEE/CVF Conf. Comput. Vis. Pattern
+Recognit., 2015, pp. 3431-3440.
+[29] L.-C. Chen, G. Papandreou, I. Kokkinos, K. Murphy, and A. L. Yuille,
+"DeepLab: Semantic image segmentation with deep convolutional nets,
+atrous convolution, and fully connected CRFs," IEEE Trans. Pattern Anal.
+Mach. Intell., vol. 40, no. 4, pp. 834-848, Apr. 2018.
+[30] H. Zhao, J. Shi, X. Qi, X. Wang, and J. Jia, "Pyramid scene parsing
+network," in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit., 2017,
+pp. 2881-2890.
+[31] L. Fang, S. Bowen, M. Jianxi, and S. Weixing, "YOLOMH: You only look
+once for multi-task driving perception with high efficiency," Mach. Vis.
+Appl., vol. 35, no. 3, 2024, Art. no. 44.
+[32] R. Caruana, "Multitask learning," Mach. Learn., vol. 28, no. 1, pp. 41-75,
+1997.
+[33] I. Misra, A. Shrivastava, A. Gupta, and M. Hebert, "Cross-stitch networks
+for multi-task learning," in Proc. IEEE/CVF Conf. Comput. Vis. Pattern
+Recognit., 2016, pp. 3994-4003.
+[34] S. Liu, E. Johns, and A. J. Davison, "End-to-end multi-task learning with
+attention," in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit., 2019,
+pp. 1871-1880.
+[35] J. Hu, L. Shen, and G. Sun, "Squeeze-and-excitation networks," in Proc.
+IEEE Conf. Comput. Vis. Pattern Recognit., 2018, pp. 7132-7141.
+[36] F. Perazzi, J. Pont-Tuset, B. McWilliams, L. Van Gool, M. Gross, and
+A. Sorkine-Hornung, "A benchmark dataset and evaluation methodology
+for video object segmentation," in Proc. IEEE/CVF Conf. Comput. Vis.
+Pattern Recognit., 2016, pp. 724-732.
+[37] H. Zhang, Y. Wang, F. Dayoub, and N. Sunderhauf, "VarifocalNet: An
+IoU-aware dense object detector," in Proc. IEEE/CVF Conf. Comput. Vis.
+Pattern Recognit., 2021, pp. 8514-8523.
+[38] H. Rezatofighi, N. Tsoi, J. Gwak, A. Sadeghian, I. Reid, and S. Savarese,
+"Generalized intersection over union: A metric and a loss for bounding
+box regression," in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit.,
+2019, pp. 658-666.
+[39] T.-Y. Lin, P. Goyal, R. Girshick, K. He, and P. Dollár, "Focal loss for
+dense object detection," in Proc. IEEE Int. Conf. Comput. Vis., 2017,
+pp. 2980-2988.
+[40] S. S. M. Salehi, D. Erdogmus, and A. Gholipour, "Tversky loss function
+for image segmentation using 3D fully convolutional deep networks," in
+Proc. Int. Workshop Mach. Learn. Med. Imag., 2017, pp. 379-387.
+[41] J. Wang, F. Pourpanah, Q. J. Wu, and N. Zhang, "A survey on deep multi-
+task learning in connected autonomous vehicles," IEEE Commun. Surveys
+Tuts., vol. 28, pp. 6415-6446, 2026.
+[42] B. Liu, X. Liu, X. Jin, P. Stone, and Q. Liu, "Conflict-averse gradient
+descent for multi-task learning," in Proc. Adv. Neural Inf. Process. Syst.,
+2021, vol. 34, pp. 18878-18890.
+[43] T. Yu, S. Kumar, A. Gupta, S. Levine, K. Hausman, and C. Finn, "Gradient
+surgery for multi-task learning," in Proc. Adv. Neural Inf. Process. Syst.,
+2020, vol. 33, pp. 5824-5836.
+Jiayuan Wang (Graduate Student Member, IEEE) re-
+ceived the BS degree in intelligence science and tech-
+nology from Beijing Information Science & Technol-
+ogy University, China, in 2021, and the MASc degree
+in 2023 from the Department of Electrical and Com-
+puter Engineering, the University of Windsor, where
+he is currently working toward the PhD in electrical
+and computer engineering .His research interests in-
+clude deep learning and multi-task learning, focusing
+on addressing challenges within autonomous driving.
+Q. M. Jonathan Wu (Senior Member, IEEE) re-
+ceived the PhD degree in electrical engineering from
+the University of Wales, Swansea, U.K., in 1990. He
+was affiliated with the National Research Council of
+Canada for ten years beginning, in 1995, where he
+became a senior research officer and a group leader.
+He is currently a distinguished professor with the
+Department of Electrical and Computer Engineering,
+University of Windsor, Windsor, ON, Canada. He has
+authored or coauthored more than 300 peer-reviewed
+papers in computer vision, image processing, intel-
+ligent systems, robotics, and integrated microsystems. His research interests
+include 3-D computer vision, active video object tracking and extraction, in-
+teractive multimedia, sensor analysis and fusion, and visual sensor networks.
+He held the Tier 1 Canada research chair in automotive sensors and information
+systems from 2005 to 2019. He is an associate editor of the IEEE Transactions on
+Cybernetics, IEEE Transactions on Circuits and Systems for Video Technology,
+Journal of Cognitive Computation,andNeurocomputing. He was on technical
+program committees and international advisory committees for many prestigious
+conferences. He is a fellow of the Canadian Academy of Engineering.
+Ning Zhang (Senior Member, IEEE) received the
+PhD degree in electrical and computer engineering
+from the University of Waterloo, Canada, in 2015.
+He was a postdoc research fellow with the Univer-
+sity of Waterloo and University of Toronto, respec-
+tively. He is currently a full professor and Canada
+research chair with the Department of Electrical and
+Computer Engineering, University of Windsor. His
+research interests include connected vehicles, mobile
+edge computing, wireless networking, and security.
+He is a member of Royal Society of Canada College,
+a distinguished lecturer of IEEE, and a Highly Cited researcher (Web of Science).
+He is/was an associate editor of IEEE Transactions on Mobile Computing, IEEE
+Communications Surveys and Tutorials, IEEE Internet of Things Journal,and
+IEEE Transactions on Cognitive Communications and Networking. He also a
+TPC/general chair for numerous conferences. He was the recipient of the several
+Best Paper Awards from conferences and journals, such as IEEE Globecom,
+IEEE ICC, IEEE ICCC, IEEE WCSP, and Journal of Communications and
+Information Networks. He serves as the chair for IEEE Technical Committee on
+Cognitive Networks and the Vice Chair for IEEE Technical Committee on Big
+Data.
+Katsuya Suto (Senior Member, IEEE) received the
+PhD degree in information science from Tohoku Uni-
+versity, Japan, in 2013. From 2016 to 2018, he was
+a postdoctoral fellow for Research Abroad, Japan
+Society for the Promotion of Science, in the Broad-
+band Communications Research Lab., University of
+Waterloo, Ontario, Canada. He is currently an asso-
+ciate professor with the Graduate School of Infor-
+mation Science and Technology, Hokkaido Univer-
+sity, Hokkaido, Japan. His research interests include
+semantic communications, radio propagation, and
+vision-aided communications. He was the recipient of the Best Paper Award
+at the IEEE VTC2013-spring, the IEEE/CIC ICCC2015, the IEEE ICC2016,
+and the IEEE Transactions on Computers in 2018.
+Authorized licensed use limited to: SOUTHWEST JIAOTONG UNIVERSITY. Downloaded on November 30,2026 at 14:19:13 UTC from IEEE Xplore.  Restrictions apply. 
